@@ -142,8 +142,27 @@ public class LeaveService {
 
         if (action == LeaveStatus.APPROVED) {
             Employee emp = leave.getEmployee();
-            emp.setLeaveBalance(emp.getLeaveBalance() - leave.getNumberOfDays());
+            int days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : 0;
+            LeaveType type = leave.getLeaveType();
+            if (type == LeaveType.SICK && emp.getSickLeaveBalance() != null) {
+                emp.setSickLeaveBalance(Math.max(0, emp.getSickLeaveBalance() - days));
+            } else if (type == LeaveType.CASUAL && emp.getCasualLeaveBalance() != null) {
+                emp.setCasualLeaveBalance(Math.max(0, emp.getCasualLeaveBalance() - days));
+            } else if (emp.getLeaveBalance() != null) {
+                emp.setLeaveBalance(Math.max(0, emp.getLeaveBalance() - days));
+            }
             employeeRepository.save(emp);
+
+            int leaveYear = leave.getStartDate() != null ? leave.getStartDate().getYear() : LocalDate.now().getYear();
+            balanceRepository.findByEmployeeIdAndLeaveTypeAndYear(emp.getId(), type, leaveYear)
+                .ifPresent(bal -> {
+                    BigDecimal d = BigDecimal.valueOf(days);
+                    BigDecimal nextUsed = (bal.getUsedDays() != null ? bal.getUsedDays() : BigDecimal.ZERO).add(d);
+                    BigDecimal nextBal = (bal.getBalanceDays() != null ? bal.getBalanceDays() : BigDecimal.ZERO).subtract(d);
+                    bal.setUsedDays(nextUsed);
+                    bal.setBalanceDays(nextBal.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : nextBal);
+                    balanceRepository.save(bal);
+                });
         }
 
         leave = leaveRepository.save(leave);

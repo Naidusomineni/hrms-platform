@@ -191,6 +191,13 @@
             <version>${flyway.version}</version>
         </dependency>
 
+        <!-- ── E-Desk Support SDK Starter ────────────────────────── -->
+        <dependency>
+            <groupId>com.supportplatform</groupId>
+            <artifactId>ai-support-spring-boot-starter</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+        </dependency>
+
     </dependencies>
 
     <build>

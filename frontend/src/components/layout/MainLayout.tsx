@@ -4,6 +4,7 @@ import { useAppSelector } from '../../store/hooks';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import { ErrorBoundary } from '../common';
+import EdeskSupportWidget from '../common/EdeskSupportWidget';
 
 const MainLayout: React.FC = () => {
   const { sidebarOpen, theme } = useAppSelector(s => s.ui);
@@ -23,6 +24,7 @@ const MainLayout: React.FC = () => {
           </ErrorBoundary>
         </main>
       </div>
+      <EdeskSupportWidget />
     </div>
   );
 };

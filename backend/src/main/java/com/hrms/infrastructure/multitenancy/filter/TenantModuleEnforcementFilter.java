@@ -86,6 +86,7 @@ public class TenantModuleEnforcementFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
         return path.startsWith("/v1/auth/") ||
+               path.startsWith("/support-sdk") ||
                path.startsWith("/v1/tenant/") ||
                path.startsWith("/v1/policies/") ||
                path.startsWith("/swagger-ui") ||

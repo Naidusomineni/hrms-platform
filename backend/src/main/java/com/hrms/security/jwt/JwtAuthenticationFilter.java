@@ -84,6 +84,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                path.equals("/v1/auth/resend-verification");
 
         return isPublicAuth ||
+               path.startsWith("/support-sdk") ||
                path.startsWith("/swagger-ui") ||
                path.startsWith("/v3/api-docs") ||
                path.startsWith("/actuator/health") ||

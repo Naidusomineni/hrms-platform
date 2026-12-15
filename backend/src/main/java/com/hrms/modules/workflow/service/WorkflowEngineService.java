@@ -38,6 +38,7 @@ import com.hrms.modules.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -65,6 +66,7 @@ public class WorkflowEngineService {
     private final ApprovalDelegationRepository delegationRepository;
     private final UserRepository userRepository;
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public WorkflowInstance startWorkflow(String moduleType, Long entityId, User initiator) {
         String tenantId = TenantContext.getTenantId();
         WorkflowDefinition def = definitionRepository.findByTenantIdAndModuleTypeAndIsActiveTrue(tenantId, moduleType)

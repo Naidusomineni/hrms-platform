@@ -19,7 +19,7 @@ env:
 jobs:
   # ── Backend CI ────────────────────────────────────────────────────
   backend-ci:
-    name: Backend — Java 21 & PostgreSQL Test
+    name: Core HRMS — Java 21 & PostgreSQL Test
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -49,7 +49,7 @@ jobs:
 
       - name: Compile and Test
         working-directory: ./backend
-        run: mvn test -B -e -Dspring.profiles.active=test
+        run: mvn -Pcore test -B -e -Dspring.profiles.active=test
         env:
           DB_HOST: localhost
           DB_PORT: 5432
@@ -61,7 +61,13 @@ jobs:
 
       - name: Build JAR Package
         working-directory: ./backend
-        run: mvn package -DskipTests -B
+        run: |
+          mvn -Pcore package -DskipTests -B
+          jar tf target/core/hrms-platform-*.jar > target/core/contents.txt
+          if grep -E 'ai-support-spring-boot-starter|com/hrms/support/HrmsSupport' target/core/contents.txt; then
+            echo "Unexpected E-Desk integration in core package"
+            exit 1
+          fi
 
       - name: Validate a clean production database and restart
         working-directory: ./backend
@@ -79,7 +85,7 @@ jobs:
           export BIOMETRIC_API_KEY=$(openssl rand -hex 32)
           export HRMS_INITIAL_ADMIN_PASSWORD=$(openssl rand -hex 24)
           for boot in 1 2; do
-            java -jar target/hrms-platform-*.jar --spring.profiles.active=prod --server.address=127.0.0.1 --management.health.mail.enabled=false &
+            java -jar target/core/hrms-platform-*.jar --spring.profiles.active=prod --server.address=127.0.0.1 --management.health.mail.enabled=false &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true' EXIT
             for attempt in {1..90}; do
@@ -99,7 +105,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: surefire-reports
-          path: backend/target/surefire-reports/
+          path: backend/target/core/surefire-reports/
 
       - name: Build Backend Docker Image
         if: github.ref == 'refs/heads/main'
@@ -109,7 +115,8 @@ jobs:
   # ── Frontend CI ───────────────────────────────────────────────────
   frontend-ci:
     name: Frontend — Node 22 & Vite Build
-    runs-on: ubuntu-latest
+    # Playwright 1.60 does not provide a Chromium build for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +135,10 @@ jobs:
       - name: Check TypeScript and lint
         working-directory: ./frontend
         run: npm run type-check && npm run lint
+
+      - name: Test payslip PDF generation
+        working-directory: ./frontend
+        run: node --test tests/payslipPdf.test.mjs
 
       - name: Run browser regressions
         working-directory: ./frontend

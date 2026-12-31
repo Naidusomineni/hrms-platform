@@ -191,14 +191,44 @@
             <version>${flyway.version}</version>
         </dependency>
 
-        <!-- ── E-Desk Support SDK Starter ────────────────────────── -->
-        <dependency>
-            <groupId>com.supportplatform</groupId>
-            <artifactId>ai-support-spring-boot-starter</artifactId>
-            <version>1.0.0-SNAPSHOT</version>
-        </dependency>
-
     </dependencies>
+
+    <profiles>
+        <!-- Preserve the local E-Desk integration test workflow. -->
+        <profile>
+            <id>edesk</id>
+            <activation><activeByDefault>true</activeByDefault></activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.supportplatform</groupId>
+                    <artifactId>ai-support-spring-boot-starter</artifactId>
+                    <version>1.0.0-SNAPSHOT</version>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
+            <id>core</id>
+            <build>
+                <!-- Keep local SDK classes out of core builds even when switching profiles. -->
+                <directory>${project.basedir}/target/core</directory>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>com/hrms/support/HrmsSupportActionController.java</exclude>
+                                <exclude>com/hrms/support/HrmsSupportSsoController.java</exclude>
+                            </excludes>
+                            <testExcludes>
+                                <testExclude>com/hrms/support/HrmsSupportControllerTest.java</testExclude>
+                            </testExcludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
     <build>
         <plugins>

@@ -12,8 +12,6 @@ import com.hrms.exception.ResourceNotFoundException;
 import com.hrms.infrastructure.multitenancy.context.TenantContext;
 import com.hrms.modules.attendance.entity.AttendanceRegularization;
 import com.hrms.modules.attendance.repository.AttendanceRegularizationRepository;
-import com.hrms.modules.leave.entity.EmployeeLeaveBalance;
-import com.hrms.modules.leave.repository.EmployeeLeaveBalanceRepository;
 import com.hrms.modules.request.entity.EmployeeRequest;
 import com.hrms.modules.request.repository.EmployeeRequestRepository;
 import com.hrms.modules.workflow.dto.ApprovalActionRequest;
@@ -41,7 +39,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -58,13 +55,31 @@ public class WorkflowEngineService {
     private final WorkflowApprovalRepository approvalRepository;
     private final LeaveRequestRepository leaveRepository;
     private final EmployeeRequestRepository employeeRequestRepository;
-    private final EmployeeLeaveBalanceRepository balanceRepository;
+    private final com.hrms.modules.leave.service.LeaveAccounting accounting;
     private final EmployeeRepository employeeRepository;
     private final NotificationService notificationService;
     private final AttendanceRegularizationRepository regularizationRepository;
     private final AttendanceRepository attendanceRepository;
     private final ApprovalDelegationRepository delegationRepository;
     private final UserRepository userRepository;
+
+    @Transactional
+    public void startLeaveIfConfigured(Long leaveId, User user) {
+        if (definitionRepository.findByTenantIdAndModuleTypeAndIsActiveTrue(TenantContext.getTenantId(), "LEAVE").isPresent())
+            startWorkflow("LEAVE", leaveId, user);
+    }
+
+    @Transactional
+    public void cancelOpenLeaveWorkflow(Long leaveId) {
+        instanceRepository.findByTenantIdAndEntityTypeAndEntityIdAndStatus(
+                TenantContext.getTenantId(), "LEAVE", leaveId, "PENDING")
+                .ifPresent(instance -> instance.setStatus("CANCELLED"));
+    }
+
+    public boolean hasOpenLeaveWorkflow(Long leaveId) {
+        return instanceRepository.findByTenantIdAndEntityTypeAndEntityId(TenantContext.getTenantId(), "LEAVE", leaveId)
+                .map(w -> "PENDING".equals(w.getStatus())).orElse(false);
+    }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public WorkflowInstance startWorkflow(String moduleType, Long entityId, User initiator) {
@@ -95,7 +110,7 @@ public class WorkflowEngineService {
     }
 
     public WorkflowTaskResponse processApproval(Long instanceId, ApprovalActionRequest req, User approver, String ipAddress) {
-        WorkflowInstance instance = instanceRepository.findById(instanceId)
+        WorkflowInstance instance = instanceRepository.findByIdAndTenantId(instanceId, TenantContext.getTenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowInstance", "id", instanceId));
 
         if (!"PENDING".equalsIgnoreCase(instance.getStatus())) {
@@ -187,23 +202,15 @@ public class WorkflowEngineService {
         log.info("Workflow instance {} finalized. Status: {}", instance.getId(), instance.getStatus());
 
         if ("LEAVE".equalsIgnoreCase(instance.getEntityType())) {
-            leaveRepository.findById(instance.getEntityId()).ifPresent(leave -> {
+            leaveRepository.lockRequest(instance.getEntityId(), TenantContext.getTenantId()).ifPresent(leave -> {
+                if (leave.getStatus() != LeaveStatus.PENDING)
+                    throw new BadRequestException("This leave is no longer pending");
                 leave.setStatus(approved ? LeaveStatus.APPROVED : LeaveStatus.REJECTED);
                 leave.setApproverComments(comments);
                 leave.setReviewedAt(LocalDateTime.now());
                 leaveRepository.save(leave);
 
-                if (approved) {
-                    // Deduct from EmployeeLeaveBalance
-                    Employee emp = leave.getEmployee();
-                    balanceRepository.findByEmployeeIdAndLeaveTypeAndYear(emp.getId(), leave.getLeaveType(), leave.getStartDate().getYear())
-                            .ifPresent(bal -> {
-                                BigDecimal days = BigDecimal.valueOf(leave.getNumberOfDays());
-                                bal.setUsedDays(bal.getUsedDays().add(days));
-                                bal.setBalanceDays(bal.getBalanceDays().subtract(days));
-                                balanceRepository.save(bal);
-                            });
-                }
+                if (approved) accounting.deduct(leave);
 
                 // Notify employee with professional MNC wording
                 int days = leave.getNumberOfDays() != null && leave.getNumberOfDays() > 0 ? leave.getNumberOfDays() : 1;

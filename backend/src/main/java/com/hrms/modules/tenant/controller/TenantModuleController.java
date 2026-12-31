@@ -29,7 +29,7 @@ public class TenantModuleController {
     }
 
     @GetMapping("/enabled")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_HR','ROLE_MANAGER','ROLE_EMPLOYEE')")
+    @PreAuthorize("hasAnyAuthority('ROLE_IT_ADMIN','ROLE_SUPER_ADMIN','ROLE_ADMIN','ROLE_HR','ROLE_MANAGER','ROLE_EMPLOYEE')")
     public ResponseEntity<ApiResponse<List<String>>> getEnabledModuleKeys() {
         return ResponseEntity.ok(ApiResponse.success(moduleService.getEnabledModuleKeys()));
     }

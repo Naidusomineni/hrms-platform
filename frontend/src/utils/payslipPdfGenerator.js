@@ -1,5 +1,8 @@
-import jsPDF from 'jspdf'
-import autoTable from 'jspdf-autotable'
+import { jsPDF } from 'jspdf'
+import tablePlugin from 'jspdf-autotable'
+
+// The CommonJS build wraps the plugin in a default export.
+const autoTable = typeof tablePlugin === 'function' ? tablePlugin : tablePlugin.default
 
 // Helper: Convert number to Indian Rupee Words in formal MNC banking style
 export function numberToIndianWords(amount) {
@@ -52,292 +55,53 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ]
 
-function toTitleCase(str) {
-  if (!str) return ''
-  return str.replace(/\b\w+/g, s => s.charAt(0).toUpperCase() + s.substring(1).toLowerCase())
+export function buildPayslipPdf(slip, employee = {}, org = {}) {
+  const month = MONTH_NAMES[slip.month - 1]
+  if (!month || !slip.year || slip.netSalary == null) throw new Error('Incomplete payroll record')
+  const doc = new jsPDF()
+  const money = value => value == null ? '-' : Number(value).toFixed(2)
+  const person = employee?.id === slip.employeeId ? employee : null
+  const reconciled = slip.payableDays != null && slip.eligibleDays != null
+  doc.setFillColor(27, 45, 85)
+  doc.rect(0, 0, 210, 32, 'F')
+  doc.setTextColor(255)
+  doc.setFontSize(17)
+  doc.text('Payslip  /  ' + month + ' ' + slip.year, 14, 14)
+  doc.setFontSize(10)
+  doc.text(String(org?.companyName || org?.name || ''), 14, 23, { maxWidth: 135 })
+  doc.text(slip.status || '-', 196, 14, { align: 'right' })
+  const table = (head, body, options = {}) => autoTable(doc, {
+    startY: doc.lastAutoTable ? doc.lastAutoTable.finalY + 6 : 39,
+    head: [head], body, styles: { fontSize: 9, cellPadding: 2.4 },
+    headStyles: { fillColor: [48, 86, 132] }, ...options
+  })
+  table(['Employee', 'Employee number', 'Department'], [[
+    slip.employeeName || person?.fullName || '-', slip.employeeNumber || person?.employeeNumber || '-',
+    slip.departmentName || person?.department?.name || '-'
+  ]])
+  table(['Scheduled', 'Eligible', 'Attended', 'Paid leave', 'Payable', 'Unpaid'], [[
+    slip.workingDays ?? '-', slip.eligibleDays ?? '-', slip.presentDays ?? '-',
+    reconciled ? slip.leaveDays : '-', slip.payableDays ?? '-',
+    reconciled ? slip.eligibleDays - slip.payableDays : '-'
+  ]])
+  table(['Earnings', 'Amount', 'Deductions', 'Amount'], [
+    ['Basic pay', money(slip.basicSalary), 'Provident fund', money(slip.pfDeduction)],
+    ['House rent allowance', money(slip.hra), 'Professional tax', money(slip.professionalTax)],
+    ['Special allowance', money(slip.specialAllowance), 'Income tax', money(slip.incomeTax)],
+    ['Other allowances', money(slip.otherAllowances), 'Other deductions', money(slip.otherDeductions)],
+    ['Bonus', money(slip.bonus), 'Adjustment', money(slip.deductionsAdjustment)],
+    ['Overtime', money(slip.overtimeAmount), '', '']
+  ], { columnStyles: { 1: { halign: 'right' }, 3: { halign: 'right' } },
+    foot: [['Gross pay', money(slip.grossSalary), 'Total deductions', money(slip.totalDeductions)]] })
+  table(['Reimbursements', 'Net pay', 'Currency'], [[money(slip.reimbursements), money(slip.netSalary), slip.currency || '-']])
+  if (slip.status === 'PAID') {
+    table(['Payment date', 'Payment reference'], [[slip.paidAt?.slice(0, 10) || '-', slip.paymentReference || '-']])
+  }
+  return doc
 }
 
-export function generatePayslipPdf(slip = {}, employee = {}, org = {}) {
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4'
-  })
-
-  const monthNum = slip.month || 10
-  const monthName = MONTH_NAMES[monthNum - 1] || 'October'
-  const year = slip.year || new Date().getFullYear()
-
-  // Corporate Colors (Clean, Executive MNC Palette)
-  const cNavy = [15, 23, 42]        // #0f172a
-  const cSlateDark = [30, 41, 59]    // #1e293b
-  const cSlateMuted = [100, 116, 139]// #64748b
-  const cBorder = [226, 232, 240]    // #e2e8f0
-  const cSubtleBg = [248, 250, 252]  // #f8fafc
-
-  // 1. Corporate MNC Header (Clean White Letterhead)
-  const orgLegalName = (org?.name || org?.companyName || 'HRMS Enterprise Platform').toUpperCase()
-  const orgAddress = org?.address || 'Corporate Office & Enterprise Operations Centre'
-
-  // Left: Corporate Legal Identity
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(14)
-  doc.setTextColor(...cNavy)
-  doc.text(orgLegalName, 14, 18)
-
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(7.5)
-  doc.setTextColor(...cSlateMuted)
-  doc.text(orgAddress, 14, 23)
-  doc.text('Corporate Tax Identity Verified | Digitally Signed Payroll Engine Record', 14, 27.5)
-
-  // Right: Document Title & Confidentiality
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(11)
-  doc.setTextColor(...cNavy)
-  doc.text(`PAYSLIP FOR ${monthName.toUpperCase()} ${year}`, 196, 18, { align: 'right' })
-
-  doc.setFont('helvetica', 'italic')
-  doc.setFontSize(7.5)
-  doc.setTextColor(220, 38, 38) // red accent
-  doc.text('PRIVATE & STRICTLY CONFIDENTIAL', 196, 23, { align: 'right' })
-
-  const slipRef = `SLIP-${year}-${String(monthNum).padStart(2, '0')}-${String(slip.id || 101).padStart(4, '0')}`
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(...cSlateMuted)
-  doc.text(`Doc Ref: ${slipRef}`, 196, 27.5, { align: 'right' })
-
-  // Elegant Divider Lines (Navy Primary + Slate Accent)
-  doc.setDrawColor(...cNavy)
-  doc.setLineWidth(0.6)
-  doc.line(14, 31, 196, 31)
-
-  doc.setDrawColor(...cBorder)
-  doc.setLineWidth(0.2)
-  doc.line(14, 32.2, 196, 32.2)
-
-  // 2. Employee Profile & Tax Metadata (Structured Grid)
-  const empName = toTitleCase(employee.fullName || slip.employeeName || 'Chelikam Charan Kumar')
-  const empCode = employee.employeeNumber || slip.employeeNumber || 'EMP-2026-0005'
-  const dept = employee.department?.name || employee.departmentName || slip.departmentName || 'Product Engineering'
-  const desg = employee.designation?.title || employee.designation || slip.designationName || 'Senior Software Specialist'
-  const doj = employee.dateOfJoining || employee.joiningDate || slip.joiningDate || '2023-01-15'
-  const pan = employee.panNumber || slip.panNumber || 'ABCDE1234F'
-  const bankName = employee.bankName || slip.bankName || 'HDFC Bank'
-  const bankAcc = employee.bankAccountNumber || slip.bankAccountNumber || '••••••••4892'
-  const ifsc = employee.ifscCode || slip.ifscCode || 'HDFC0001234'
-  const uan = employee.uanNumber || '101239845012'
-
-  autoTable(doc, {
-    startY: 35,
-    margin: { left: 14, right: 14 },
-    theme: 'plain',
-    styles: { fontSize: 8, cellPadding: 1.8, textColor: cSlateDark },
-    columnStyles: {
-      0: { fontStyle: 'bold', textColor: cSlateMuted, cellWidth: 32 },
-      1: { fontStyle: 'bold', textColor: cNavy, cellWidth: 58 },
-      2: { fontStyle: 'bold', textColor: cSlateMuted, cellWidth: 32 },
-      3: { fontStyle: 'bold', textColor: cNavy, cellWidth: 60 }
-    },
-    body: [
-      ['Employee Name', `:  ${empName}`, 'Employee Code', `:  ${empCode}`],
-      ['Designation', `:  ${desg}`, 'Department', `:  ${dept}`],
-      ['Date of Joining', `:  ${doj}`, 'Work Location', `:  Hyderabad HQ (Hybrid)`],
-      ['Bank Name', `:  ${bankName}`, 'Bank A/C No', `:  ${bankAcc}`],
-      ['Bank IFSC Code', `:  ${ifsc}`, 'Income Tax PAN', `:  ${pan}`],
-      ['PF UAN Number', `:  ${uan}`, 'Tax Regime', `:  New Tax Regime (u/s 115BAC)`]
-    ]
-  })
-
-  // 3. Attendance Summary Bar
-  const totalDays = slip.workingDays || 22
-  const presentDays = (slip.presentDays != null && slip.presentDays > 0) ? slip.presentDays : totalDays
-  const leaveDays = slip.leaveDays != null ? slip.leaveDays : 0
-  const lopDays = Math.max(0, totalDays - presentDays - leaveDays)
-  const attY = doc.lastAutoTable.finalY + 3
-
-  autoTable(doc, {
-    startY: attY,
-    margin: { left: 14, right: 14 },
-    theme: 'grid',
-    styles: { fontSize: 8, halign: 'center', cellPadding: 2 },
-    headStyles: { fillColor: cSubtleBg, textColor: cSlateDark, fontStyle: 'bold', lineWidth: 0.2, lineColor: cBorder },
-    bodyStyles: { fontStyle: 'bold', textColor: cNavy, lineWidth: 0.2, lineColor: cBorder },
-    head: [['Calendar Days', 'Working Days', 'Payable Days', 'Paid Leaves', 'Loss of Pay (LOP)']],
-    body: [[31, totalDays, presentDays, leaveDays, lopDays]]
-  })
-
-  // 4. Financial Calculations & Realistic Fallbacks
-  // If slip was generated with zero amounts, fall back to realistic contractual package
-  let gross = Number(slip.grossSalary || 0)
-  if (gross <= 0) {
-    gross = Number(employee.salary || 65000)
-  }
-
-  let basic = Number(slip.basicSalary || 0)
-  if (basic <= 0) basic = Math.round(gross * 0.50)
-
-  let hra = Number(slip.hra || 0)
-  if (hra <= 0) hra = Math.round(gross * 0.20)
-
-  let special = Number(slip.specialAllowance || 0)
-  if (special <= 0) special = Math.max(0, gross - basic - hra)
-
-  // Standard Conveyance & Medical Allowances included in MNC packages
-  const conveyance = 1600.00
-  const medical = 1250.00
-  const finalGross = gross > 0 ? gross : (basic + hra + special + conveyance + medical)
-
-  // Deductions
-  let pf = Number(slip.pfDeduction || 0)
-  if (pf <= 0) pf = Math.round(basic * 0.12)
-
-  let pt = Number(slip.professionalTax || 0)
-  if (pt <= 0) pt = 200.00
-
-  let tds = Number(slip.incomeTax || 0)
-  if (tds <= 0 && finalGross > 50000) {
-    tds = Math.round(finalGross * 0.05)
-  }
-
-  const finalDeductions = pf + pt + tds
-  const netSalary = Math.max(0, finalGross - finalDeductions)
-
-  const finTableY = doc.lastAutoTable.finalY + 4
-
-  // 5. Earnings & Deductions MNC Table
-  autoTable(doc, {
-    startY: finTableY,
-    margin: { left: 14, right: 14 },
-    theme: 'grid',
-    headStyles: {
-      fillColor: cNavy,
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 8.5,
-      cellPadding: 2.5
-    },
-    bodyStyles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: cSlateDark,
-      lineColor: cBorder,
-      lineWidth: 0.2
-    },
-    columnStyles: {
-      0: { cellWidth: 55 },
-      1: { halign: 'right', fontStyle: 'bold', cellWidth: 36 },
-      2: { cellWidth: 55 },
-      3: { halign: 'right', fontStyle: 'bold', cellWidth: 36 }
-    },
-    head: [
-      ['EARNINGS', 'AMOUNT (INR)', 'DEDUCTIONS', 'AMOUNT (INR)']
-    ],
-    body: [
-      ['Basic Salary', basic.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'Provident Fund (Employee)', pf.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
-      ['House Rent Allowance (HRA)', hra.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'Professional Tax (PT)', pt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
-      ['Special Allowance', special.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'Tax Deducted at Source (TDS)', tds.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
-      ['Conveyance Allowance', conveyance.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 'Voluntary PF (VPF)', '0.00'],
-      ['Medical Allowance', medical.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 'Other Statutory Deductions', '0.00'],
-      [
-        { content: 'TOTAL GROSS EARNINGS', styles: { fontStyle: 'bold', fillColor: cSubtleBg, textColor: cNavy } },
-        { content: `INR  ${finalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, styles: { fontStyle: 'bold', fillColor: cSubtleBg, textColor: cNavy } },
-        { content: 'TOTAL DEDUCTIONS', styles: { fontStyle: 'bold', fillColor: cSubtleBg, textColor: [220, 38, 38] } },
-        { content: `INR  ${finalDeductions.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, styles: { fontStyle: 'bold', fillColor: cSubtleBg, textColor: [220, 38, 38] } }
-      ]
-    ]
-  })
-
-  // 6. Net Salary Summary Card (Corporate Slate Frame)
-  const netBoxY = doc.lastAutoTable.finalY + 5
-  doc.setFillColor(...cSubtleBg)
-  doc.setDrawColor(...cBorder)
-  doc.setLineWidth(0.4)
-  doc.roundedRect(14, netBoxY, 182, 22, 1.5, 1.5, 'FD')
-
-  // Left: Net Salary Prominent Display
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(8.5)
-  doc.setTextColor(...cSlateMuted)
-  doc.text('NET SALARY PAYABLE:', 20, netBoxY + 7.5)
-
-  doc.setFontSize(13)
-  doc.setTextColor(...cNavy)
-  doc.text(`INR  ${netSalary.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 20, netBoxY + 15)
-
-  // Right: Amount in Words & Mode
-  const words = numberToIndianWords(netSalary)
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(7.5)
-  doc.setTextColor(...cSlateDark)
-  doc.text('Amount in Words:', 78, netBoxY + 7.5)
-
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(7.5)
-  doc.setTextColor(...cSlateMuted)
-  doc.text(words, 78, netBoxY + 12, { maxWidth: 112 })
-
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(7)
-  doc.setTextColor(...cSlateMuted)
-  doc.text('Disbursement Mode: Direct Bank Transfer (NEFT / RTGS Corporate Payout)', 78, netBoxY + 18)
-
-  // 7. Official Digital Certification & Signatory Section
-  const footerY = netBoxY + 28
-
-  // Box 1 (Left): Digital Certificate Box
-  doc.setFillColor(...cSubtleBg)
-  doc.setDrawColor(...cBorder)
-  doc.setLineWidth(0.3)
-  doc.roundedRect(14, footerY, 110, 25, 1.5, 1.5, 'FD')
-
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(7.5)
-  doc.setTextColor(...cNavy)
-  doc.text('DIGITALLY CERTIFIED DOCUMENT', 18, footerY + 6)
-
-  const timestamp = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(6.8)
-  doc.setTextColor(...cSlateMuted)
-  doc.text(`Generated via Enterprise HRMS Payroll Engine on ${timestamp} IST`, 18, footerY + 11)
-  doc.text(`Transaction Reference: TXN-${year}${String(monthNum).padStart(2, '0')}-${slip.id || 101}`, 18, footerY + 15.5)
-  doc.text('Security Verification: SHA-256 Digitally Authenticated Record', 18, footerY + 20)
-
-  // Box 2 (Right): Authorized Corporate Signatory Box
-  doc.setFillColor(...cSubtleBg)
-  doc.setDrawColor(...cBorder)
-  doc.setLineWidth(0.3)
-  doc.roundedRect(128, footerY, 68, 25, 1.5, 1.5, 'FD')
-
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(7.5)
-  doc.setTextColor(...cNavy)
-  doc.text(`For ${orgLegalName}`, 132, footerY + 6)
-
-  doc.setFont('helvetica', 'italic')
-  doc.setFontSize(7.5)
-  doc.setTextColor(37, 99, 235) // royal corporate blue
-  doc.text('[ Digitally Signed & Approved ]', 132, footerY + 13.5)
-
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(7)
-  doc.setTextColor(...cNavy)
-  doc.text('Authorized Signatory', 132, footerY + 18)
-
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(6.5)
-  doc.setTextColor(...cSlateMuted)
-  doc.text('Head of Global Payroll & Compensation', 132, footerY + 22)
-
-  // Bottom Notice
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(6.5)
-  doc.setTextColor(148, 163, 184)
-  doc.text('Strictly Confidential — This salary slip is intended only for the designated employee. Unauthorized alteration is prohibited.', 105, 288, { align: 'center' })
-
-  // Download PDF
-  const filename = `Payslip_${empCode}_${monthName}_${year}.pdf`
-  doc.save(filename)
+export function generatePayslipPdf(slip, employee, org) {
+  const filename = 'Payslip_' + (slip.id ?? slip.employeeId) + '_' + slip.year + '_' + slip.month + '.pdf'
+  buildPayslipPdf(slip, employee, org).save(filename)
   return filename
 }

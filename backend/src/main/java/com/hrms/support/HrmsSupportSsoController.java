@@ -68,8 +68,11 @@ public class HrmsSupportSsoController {
                     Map.of("configured", false)));
         }
 
-        User user = userRepository.findByEmail(userDetails.getUsername()).orElse(null);
-        Employee emp = employeeRepository.findByEmail(userDetails.getUsername())
+        User user = userRepository.findByEmailIgnoreCase(userDetails.getUsername())
+                .or(() -> userRepository.findByEmail(userDetails.getUsername()))
+                .orElse(null);
+        Employee emp = employeeRepository.findByEmailIgnoreCase(userDetails.getUsername())
+                .or(() -> employeeRepository.findByEmail(userDetails.getUsername()))
                 .or(() -> user != null ? employeeRepository.findByUserId(user.getId()) : java.util.Optional.empty())
                 .orElse(null);
 

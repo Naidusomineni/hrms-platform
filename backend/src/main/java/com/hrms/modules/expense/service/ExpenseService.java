@@ -38,5 +38,6 @@ public interface ExpenseService {
         return getClaimById(claimId);
     }
 
-    BigDecimal disburseClaimsForPayroll(Long employeeId, PayrollSlip slip);
+    BigDecimal reserveClaimsForPayroll(Long employeeId, PayrollSlip slip);
+    void settleClaims(PayrollSlip slip);
 }

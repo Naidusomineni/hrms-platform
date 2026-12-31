@@ -17,7 +17,7 @@ public class UserDetailsServiceImpl implements UserDetailsService {
     private final UserRepository userRepository;
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = UsernameNotFoundException.class)
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
         User user = userRepository.findByEmail(email)
             .orElseThrow(() -> new UsernameNotFoundException("User not found: " + email));
@@ -39,6 +39,10 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                     }
                 }
             }
+        }
+
+        if (Boolean.TRUE.equals(user.getMustChangePassword())) {
+            authorities.add(new SimpleGrantedAuthority("PASSWORD_CHANGE_REQUIRED"));
         }
 
         return org.springframework.security.core.userdetails.User.builder()

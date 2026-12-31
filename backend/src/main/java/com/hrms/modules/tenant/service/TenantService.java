@@ -69,6 +69,7 @@ public class TenantService {
     }
 
     public Tenant createTenant(Tenant tenant) {
+        if (TenantContext.isDedicated()) throw new BadRequestException("Provision a separate deployment for each organization");
         if (tenantRepository.existsById(tenant.getId())) {
             throw new DuplicateResourceException("Tenant", "id", tenant.getId());
         }

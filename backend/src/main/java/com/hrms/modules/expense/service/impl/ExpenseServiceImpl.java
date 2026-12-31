@@ -316,10 +316,11 @@ public class ExpenseServiceImpl implements ExpenseService {
     }
 
     @Override
-    public BigDecimal disburseClaimsForPayroll(Long employeeId, PayrollSlip slip) {
+    public BigDecimal reserveClaimsForPayroll(Long employeeId, PayrollSlip slip) {
         String tenantId = TenantContext.getTenantId();
         List<ExpenseClaim> approvedClaims = expenseClaimRepository.findPendingClaimsForDisbursement(
-                tenantId, employeeId, ExpenseStatus.FINANCE_APPROVED
+                tenantId, employeeId, ExpenseStatus.FINANCE_APPROVED,
+                java.time.YearMonth.of(slip.getYear(), slip.getMonth()).atEndOfMonth()
         );
 
         if (approvedClaims.isEmpty()) {
@@ -327,19 +328,30 @@ public class ExpenseServiceImpl implements ExpenseService {
         }
 
         BigDecimal total = BigDecimal.ZERO;
-        LocalDateTime now = LocalDateTime.now();
         for (ExpenseClaim claim : approvedClaims) {
             total = total.add(claim.getAmount());
-            claim.setStatus(ExpenseStatus.DISBURSED);
             claim.setPayrollSlip(slip);
-            claim.setDisbursedAt(now);
         }
-        expenseClaimRepository.saveAll(approvedClaims);
-        log.info("Auto-disbursed {} expense claims totaling ₹{} for employee {} into payroll slip #{}",
-                approvedClaims.size(), total, employeeId, slip.getId());
-        auditService.log("EXPENSE_DISBURSED_PAYROLL", "EXPENSE_CLAIM", null,
-            "Auto-disbursed " + approvedClaims.size() + " claims totaling ₹" + total + " into payroll slip #" + slip.getId());
         return total;
+    }
+
+    @Override
+    public void settleClaims(PayrollSlip slip) {
+        List<ExpenseClaim> claims = expenseClaimRepository.findByTenantIdAndPayrollSlipId(
+                TenantContext.getTenantId(), slip.getId());
+        BigDecimal total = BigDecimal.ZERO;
+        for (ExpenseClaim claim : claims) {
+            if (!claim.getEmployee().getId().equals(slip.getEmployee().getId())
+                    || claim.getStatus() != ExpenseStatus.FINANCE_APPROVED)
+                throw new BadRequestException("Review expense status for slip " + slip.getId());
+            total = total.add(claim.getAmount());
+        }
+        if (total.compareTo(slip.getReimbursements() == null ? BigDecimal.ZERO : slip.getReimbursements()) != 0)
+            throw new BadRequestException("Reimbursements do not match linked claims for slip " + slip.getId());
+        for (ExpenseClaim claim : claims) {
+            claim.setStatus(ExpenseStatus.DISBURSED);
+            claim.setDisbursedAt(slip.getPaidAt());
+        }
     }
 
     private ExpenseClaimDto mapToDto(ExpenseClaim claim) {

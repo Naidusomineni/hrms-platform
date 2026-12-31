@@ -8,7 +8,7 @@ import { loginUser } from '../../../store/slices/authSlice'
 import { attendanceAPI } from '../../../api/attendanceAPI'
 import { Button, Alert } from '../../../components/common'
 import {
-  Eye, EyeOff, ShieldCheck, Lock, Building2, Laptop
+  Eye, EyeOff, Lock, Building2, Laptop
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
@@ -18,42 +18,32 @@ const schema = yup.object({
   password: yup.string().min(6, 'Password must be at least 6 characters').required('Password is required'),
 })
 
-const DEMO_ACCOUNTS = [
-  { role: 'Admin', email: 'admin@hrms.com', password: 'Admin@123', label: 'Admin', subtitle: 'System Admin' },
-  { role: 'HR', email: 'hr@hrms.com', password: 'Hr@123', label: 'HR Ops', subtitle: 'People Operations' },
-  { role: 'Manager', email: 'manager@hrms.com', password: 'Manager@123', label: 'Manager', subtitle: 'Approver' },
-  { role: 'Employee', email: 'emp@hrms.com', password: 'Emp@123', label: 'Employee', subtitle: 'Staff Portal' },
-]
-
 const LoginPage = () => {
   const dispatch = useDispatch()
   const navigate = useNavigate()
   const location = useLocation()
   const { loading, error } = useSelector(s => s.auth)
   const { tenant } = useSelector(s => s.tenant)
+  const [challenge, setChallenge] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [selectedRole, setSelectedRole] = useState(null)
   const [workMode, setWorkMode] = useState('OFFICE') // 'OFFICE' | 'REMOTE_WFH'
   const from = location.state?.from?.pathname || '/dashboard'
 
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors }
   } = useForm({
     resolver: yupResolver(schema),
     defaultValues: { email: '', password: '' }
   })
 
-  const handleSelectDemo = (demo) => {
-    setSelectedRole(demo.role)
-    setValue('email', demo.email, { shouldValidate: true })
-    setValue('password', demo.password, { shouldValidate: true })
-  }
 
   const onSubmit = async (data) => {
     const result = await dispatch(loginUser(data))
+    if (loginUser.rejected.match(result) && result.payload === 'Enter your two-factor code') {
+      setChallenge(true)
+    }
     if (loginUser.fulfilled.match(result)) {
       if (result.payload?.mustChangePassword) {
         navigate('/first-login-change-password', { replace: true })
@@ -65,12 +55,16 @@ const LoginPage = () => {
         try {
           await attendanceAPI.autoLoginPunch(result.payload.employeeId, workMode)
         } catch {
-          // silently proceed
+          toast.error('Signed in, but attendance could not be confirmed. Check your register.')
         }
       }
 
       const role = result.payload?.role
       const home = role === 'ROLE_EMPLOYEE' ? '/profile' : '/dashboard'
+      if (role === 'ROLE_IT_ADMIN') {
+        navigate('/employees', { replace: true })
+        return
+      }
       navigate(from === '/login' || from === '/register' ? home : from, { replace: true })
     }
   }
@@ -194,6 +188,14 @@ const LoginPage = () => {
               )}
             </div>
 
+            {challenge && (
+              <label className="block text-sm font-semibold">
+                Two-factor code
+                <input {...register('totpCode')} required inputMode="numeric" pattern="[0-9]{6}"
+                  autoComplete="one-time-code" className="mt-1 block w-full rounded-xl border p-3" />
+              </label>
+            )}
+
             {/* Work Mode Context (Clean Corporate Segment - Zero Emojis) */}
             <div className="pt-1">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -254,46 +256,10 @@ const LoginPage = () => {
             </Button>
           </form>
 
-          {/* Quick Access Switcher (Discreet Corporate Utility) */}
-          <div className="mt-6 pt-5 border-t border-slate-100">
-            <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5 text-center">
-              Quick Role Switcher
-            </p>
-            <div className="grid grid-cols-4 gap-2">
-              {DEMO_ACCOUNTS.map((demo) => {
-                const isSelected = selectedRole === demo.role
-                return (
-                  <button
-                    key={demo.role}
-                    type="button"
-                    onClick={() => handleSelectDemo(demo)}
-                    className={clsx(
-                      'py-1.5 px-2 rounded-lg text-xs font-medium border transition-all text-center',
-                      isSelected
-                        ? 'bg-primary-50 border-primary-300 text-primary-700 font-semibold'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                    )}
-                  >
-                    {demo.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
         </div>
       </main>
 
-      {/* Enterprise Compliance & Security Footer */}
-      <footer className="w-full max-w-md text-center text-xs text-slate-400 mt-6 flex flex-col items-center gap-2">
-        <div className="flex items-center gap-3 text-[11px] text-slate-500 font-medium">
-          <span className="flex items-center gap-1">
-            <ShieldCheck size={13} className="text-emerald-600" /> SOC-2 Type II
-          </span>
-          <span>•</span>
-          <span>256-Bit TLS</span>
-          <span>•</span>
-          <span>ISO 27001 Certified</span>
-        </div>
+      <footer className="mt-6 text-center text-slate-400">
         <p className="text-[11px] text-slate-400">
           Enterprise Human Resource Management System &copy; 2026
         </p>

@@ -1,7 +1,6 @@
 import React, { useEffect, Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from './store/hooks';
-import { refreshAccessToken } from './store/slices/authSlice';
 import { fetchTenantBranding } from './store/slices/tenantSlice';
 import ProtectedRoute from './routes/ProtectedRoute';
 import MainLayout from './components/layout/MainLayout';
@@ -65,10 +64,6 @@ const App: React.FC = () => {
 
   useEffect(() => {
     dispatch(fetchTenantBranding() as any);
-    const rt = localStorage.getItem('refreshToken');
-    if (rt && !isAuthenticated) {
-      dispatch(refreshAccessToken() as any);
-    }
   }, [dispatch, isAuthenticated]);
 
   const homeRoute = user?.mustChangePassword

@@ -12,7 +12,9 @@ import java.math.BigDecimal;
 @NoArgsConstructor
 @AllArgsConstructor
 public class PayrollAdjustmentRequest {
-    private Integer presentDays;             // Optional override of payable attendance days
+    private Boolean recalculate;
+    @com.fasterxml.jackson.annotation.JsonAlias("presentDaysOverride")
+    private Integer presentDays;
     private BigDecimal bonus;                // Performance / Festival / Ad-hoc bonus
     private BigDecimal overtimeAmount;       // Overtime / Arrears
     private BigDecimal deductionsAdjustment; // Salary advance recovery, damages, fines

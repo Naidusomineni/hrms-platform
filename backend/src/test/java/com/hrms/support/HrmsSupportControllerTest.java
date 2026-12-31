@@ -143,6 +143,27 @@ class HrmsSupportControllerTest {
                 ctx, "INVALID_TYPE", "2026-12-20", "2026-12-21", "Family event");
         assertThat(missingType.getStatus()).isEqualTo("MISSING_INPUT");
         assertThat(missingType.getMissingField().getFieldName()).isEqualTo("leave_type");
+
+        // Mixed-case email stored in HRMS must still match lowercased SSO identity
+        Employee mixedCaseEmp = Employee.builder()
+                .id(12L)
+                .employeeNumber("EMP-2026-0006")
+                .firstName("Bhuvan")
+                .lastName("Vadlamudi")
+                .email("Bhuvan@eoxys.com")
+                .leaveBalance(24).sickLeaveBalance(12).casualLeaveBalance(8)
+                .build();
+        mixedCaseEmp.setTenantId("default");
+        when(employeeRepo.findByEmailIgnoreCase("bhuvan@eoxys.com")).thenReturn(Optional.of(mixedCaseEmp));
+        SupportExecutionContext mixedCtx = SupportExecutionContext.builder()
+                .tenantKey("hrms_eoxys")
+                .verifiedCustomerId("bhuvan@eoxys.com")
+                .customerEmail("bhuvan@eoxys.com")
+                .verificationLevel("HOST_SSO")
+                .build();
+        SupportActionResult<Map<String, Object>> mixedProfile = controller.getMyEmployeeProfile(mixedCtx);
+        assertThat(mixedProfile.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(mixedProfile.getData().get("employeeNumber")).isEqualTo("EMP-2026-0006");
     }
 
     @Test
@@ -184,12 +205,13 @@ class HrmsSupportControllerTest {
         props.setAllowUnsignedLocal(false);
 
         SupportSdkEndpointController endpoint = new SupportSdkEndpointController(registry, props, new ObjectMapper());
-        ResponseEntity<?> unsigned = endpoint.listCapabilities(null, null, null);
+        var mockReq = new org.springframework.mock.web.MockHttpServletRequest();
+        ResponseEntity<?> unsigned = endpoint.listCapabilities(null, null, null, mockReq);
         assertThat(unsigned.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
 
         String ts = String.valueOf(Instant.now().getEpochSecond());
         String sig = SupportHmacSigner.computeSignature(TEST_SECRET, ts, "", "capabilities");
-        ResponseEntity<?> signed = endpoint.listCapabilities(ts, sig, "sdk_hrms_eoxys_key");
+        ResponseEntity<?> signed = endpoint.listCapabilities(ts, sig, "sdk_hrms_eoxys_key", mockReq);
         assertThat(signed.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 }

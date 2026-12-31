@@ -34,44 +34,68 @@ public class PayrollService {
     private final com.hrms.common.audit.AuditService auditService;
     private final TenantSettingRepository tenantSettingRepository;
 
+    private final LeaveRequestRepository leaveRepository;
+    private final com.hrms.modules.shift.repository.RosterAssignmentRepository rosters;
+    private final org.springframework.transaction.support.TransactionTemplate transactions;
+
+    private YearMonth period(int month, int year) {
+        if (month < 1 || month > 12 || year < 1900 || year > 9999)
+            throw new BadRequestException("Invalid payroll period");
+        return YearMonth.of(year, month);
+    }
+
+    private PayrollCalendar calendar(Employee emp, YearMonth period) {
+        LocalDate start = period.atDay(1), end = period.atEndOfMonth();
+        var roster = rosters.findEmployeeRosterRange(TenantContext.getTenantId(), emp.getId(), start, end)
+                .stream().filter(r -> !"CANCELLED".equals(r.getStatus()))
+                .map(r -> r.getEffectiveDate()).collect(Collectors.toSet());
+        return PayrollCalendar.reconcile(emp, period,
+                attendanceRepository.findMonthly(emp.getId(), period.getYear(), period.getMonthValue()),
+                leaveRepository.findOverlapping(emp.getId(), start, end), roster);
+    }
+
+    private void calculateBase(PayrollSlip slip, PayrollCalendar days) {
+        if (!"INR".equals(slip.getCurrency()))
+            throw new BadRequestException("Payroll calculations require an INR salary policy");
+        BigDecimal salary = slip.getEmployee().getSalary();
+        BigDecimal earned = days.earnings(salary);
+        BigDecimal basic = earned.multiply(new BigDecimal("0.50")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal hra = earned.multiply(new BigDecimal("0.20")).setScale(2, RoundingMode.HALF_UP);
+        slip.setSalaryBasis(salary);
+        slip.setWorkingDays(days.workingDays());
+        slip.setEligibleDays(days.eligibleDays());
+        slip.setPresentDays(days.attendedDays());
+        slip.setLeaveDays(days.paidLeaveDays());
+        slip.setPayableDays(days.payableDays());
+        slip.setBasicSalary(basic);
+        slip.setHra(hra);
+        slip.setSpecialAllowance(earned.subtract(basic).subtract(hra));
+        slip.setPfDeduction(basic.multiply(new BigDecimal("0.12")).setScale(2, RoundingMode.HALF_UP));
+        slip.setProfessionalTax(getProfessionalTax(earned));
+        slip.setIncomeTax(earned.compareTo(new BigDecimal("50000")) > 0
+                ? earned.multiply(new BigDecimal("0.05")).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
+    }
+
+    private void verifyCurrent(PayrollSlip slip) {
+        Employee employee = slip.getEmployee();
+        var days = calendar(employee, period(slip.getMonth(), slip.getYear()));
+        if (!Objects.equals(slip.getWorkingDays(), days.workingDays())
+                || !Objects.equals(slip.getEligibleDays(), days.eligibleDays())
+                || !Objects.equals(slip.getPresentDays(), days.attendedDays())
+                || !Objects.equals(slip.getLeaveDays(), days.paidLeaveDays())
+                || slip.getPayableDays() == null || days.payableDays().compareTo(slip.getPayableDays()) != 0
+                || employee.getSalary() == null || slip.getSalaryBasis() == null
+                || employee.getSalary().compareTo(slip.getSalaryBasis()) != 0) {
+            throw new BadRequestException("Payroll inputs changed. Recalculate draft " + slip.getId() + " before approval");
+        }
+    }
+
     public PayrollSlip process(Long empId, int month, int year) {
+        YearMonth period = period(month, year);
+        Employee emp = employeeRepository.lockEmployee(empId, TenantContext.getTenantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", empId));
         if (payrollSlipRepository.findByEmployeeIdAndMonthAndYear(empId, month, year).isPresent())
             throw new DuplicateResourceException("Payroll already calculated for this employee and period");
-
-        Employee emp = employeeRepository.findById(empId)
-            .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", empId));
-        if (emp.getSalary() == null)
-            throw new BadRequestException("Employee salary not configured");
-
-        int workingDays = getWorkingDays(year, month);
-        Integer presentDays = attendanceRepository.countPresentDays(empId, year, month);
-        if (presentDays == null) presentDays = 0;
-
-        // In standard MNC corporate payroll, salaried employees receive full contractual monthly salary
-        // unless unapproved Loss of Pay (LOP) is recorded. When attendance logs have not been registered yet,
-        // it defaults to standard monthly payable days.
-        int effectivePresentDays = (presentDays > 0) ? Math.min(workingDays, presentDays) : workingDays;
-
-        BigDecimal gross = emp.getSalary() != null && emp.getSalary().compareTo(BigDecimal.ZERO) > 0 
-                ? emp.getSalary() : new BigDecimal("65000.00");
-        BigDecimal perDay = gross.divide(BigDecimal.valueOf(workingDays), 2, RoundingMode.HALF_UP);
-        BigDecimal earned = perDay.multiply(BigDecimal.valueOf(effectivePresentDays));
-
-        // Salary components (MNC breakdown)
-        BigDecimal basic = earned.multiply(new BigDecimal("0.50")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal hra   = earned.multiply(new BigDecimal("0.20")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal special = earned.subtract(basic).subtract(hra).setScale(2, RoundingMode.HALF_UP);
-
-        // Statutory deductions
-        BigDecimal pf  = basic.multiply(new BigDecimal("0.12")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal pt  = getProfessionalTax(earned);
-        BigDecimal tds = BigDecimal.ZERO;
-        if (earned.compareTo(new BigDecimal("50000")) > 0) {
-            tds = earned.multiply(new BigDecimal("0.05")).setScale(2, RoundingMode.HALF_UP);
-        }
-
-        BigDecimal totalDeductions = pf.add(pt).add(tds);
-        BigDecimal netSalary = earned.subtract(totalDeductions);
 
         String tenantId = TenantContext.getTenantId();
         String currency = "INR";
@@ -85,66 +109,49 @@ public class PayrollService {
         PayrollSlip slip = PayrollSlip.builder()
             .employee(emp).month(month).year(year)
             .currency(currency)
-            .basicSalary(basic).hra(hra).specialAllowance(special)
-            .grossSalary(earned).pfDeduction(pf).professionalTax(pt)
-            .incomeTax(tds).totalDeductions(totalDeductions).netSalary(netSalary)
-            .workingDays(workingDays).presentDays(effectivePresentDays).leaveDays(workingDays - effectivePresentDays)
             .bonus(BigDecimal.ZERO).overtimeAmount(BigDecimal.ZERO).deductionsAdjustment(BigDecimal.ZERO)
             .status(PayrollStatus.DRAFT).processedAt(LocalDateTime.now())
             .build();
 
+        calculateBase(slip, calendar(emp, period));
+        total(slip);
         slip = payrollSlipRepository.save(slip);
-
-        // Auto-sync approved pending expense claims into this payroll run
-        BigDecimal reimbursements = expenseService.disburseClaimsForPayroll(empId, slip);
-        if (reimbursements != null && reimbursements.compareTo(BigDecimal.ZERO) > 0) {
-            netSalary = netSalary.add(reimbursements);
-            slip.setReimbursements(reimbursements);
-            slip.setNetSalary(netSalary);
-            slip = payrollSlipRepository.save(slip);
-            log.info("Attached ₹{} reimbursements to draft payroll slip #{}", reimbursements, slip.getId());
-        }
-
-        log.info("Draft payroll calculated: empId={}, month={}/{}, net={}", empId, month, year, netSalary);
+        slip.setReimbursements(expenseService.reserveClaimsForPayroll(empId, slip));
+        total(slip);
         return slip;
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public Map<String, Object> processAll(int month, int year) {
+        YearMonth period = period(month, year);
         String tenantId = TenantContext.getTenantId();
-        List<Employee> activeEmployees = employeeRepository.findByTenantId(tenantId).stream()
-            .filter(e -> e.getSalary() != null && e.getSalary().compareTo(BigDecimal.ZERO) > 0)
-            .collect(Collectors.toList());
-
+        var activeEmployees = employeeRepository.findByTenantId(tenantId).stream()
+                .filter(e -> e.getDateOfJoining() == null || !e.getDateOfJoining().isAfter(period.atEndOfMonth()))
+                .filter(e -> {
+                    var end = e.getLastWorkingDate() == null ? e.getDateOfLeaving() : e.getLastWorkingDate();
+                    return end == null || !end.isBefore(period.atDay(1));
+                }).toList();
+        var issues = new ArrayList<Map<String, Object>>();
         int processed = 0;
-        int skipped = 0;
+        BigDecimal totalDraftNet = BigDecimal.ZERO;
         for (Employee emp : activeEmployees) {
             try {
-                // If slip exists in DRAFT, delete and reprocess to ensure up-to-date calculation
-                payrollSlipRepository.findByEmployeeIdAndMonthAndYear(emp.getId(), month, year)
-                    .ifPresent(existing -> {
-                        if (existing.getStatus() == PayrollStatus.DRAFT || existing.getStatus() == PayrollStatus.PROCESSED) {
-                            payrollSlipRepository.delete(existing);
-                        }
-                    });
-                process(emp.getId(), month, year);
+                var net = transactions.execute(tx -> process(emp.getId(), month, year).getNetSalary());
+                totalDraftNet = totalDraftNet.add(Objects.requireNonNull(net));
                 processed++;
-            } catch (Exception e) {
-                log.warn("Failed to process draft payroll for employee {}: {}", emp.getId(), e.getMessage());
-                skipped++;
+            } catch (BadRequestException | DuplicateResourceException ex) {
+                issues.add(Map.of("employeeId", emp.getId(), "employeeNumber", emp.getEmployeeNumber(),
+                        "reason", ex.getMessage()));
             }
         }
-
-        BigDecimal totalDraftNet = payrollSlipRepository.findByTenantIdAndMonthAndYear(tenantId, month, year).stream()
-            .map(PayrollSlip::getNetSalary)
-            .filter(Objects::nonNull)
-            .reduce(BigDecimal.ZERO, BigDecimal::add);
-
+        int skipped = issues.size();
         Map<String, Object> result = new HashMap<>();
+        result.put("issues", issues);
         result.put("totalActive", activeEmployees.size());
         result.put("processed", processed);
         result.put("processedCount", processed);
         result.put("skipped", skipped);
-        result.put("totalNetDisbursed", totalDraftNet);
+        result.put("draftNet", totalDraftNet);
         result.put("month", month);
         result.put("year", year);
         log.info("Batch draft payroll calculated: {} processed, {} skipped, totalDraftNet={} for month={}/{}",
@@ -155,43 +162,38 @@ public class PayrollService {
     }
 
     public PayrollSlip adjust(Long slipId, PayrollAdjustmentRequest request, String hrEmail) {
-        PayrollSlip slip = payrollSlipRepository.findById(slipId)
+        PayrollSlip slip = payrollSlipRepository.lockSlip(slipId, TenantContext.getTenantId())
             .orElseThrow(() -> new ResourceNotFoundException("PayrollSlip", "id", slipId));
 
-        if (slip.getStatus() == PayrollStatus.PAID) {
-            throw new BadRequestException("Cannot adjust a payroll slip that has already been paid/disbursed");
+        requireDraft(slip);
+        if (request.getPresentDays() != null)
+            throw new BadRequestException("Correct the attendance register, then recalculate this draft");
+        if (Boolean.TRUE.equals(request.getRecalculate())) {
+            calculateBase(slip, calendar(slip.getEmployee(), period(slip.getMonth(), slip.getYear())));
         }
-
-        if (request.getPresentDays() != null) {
-            int workingDays = slip.getWorkingDays() != null ? slip.getWorkingDays() : 22;
-            int present = Math.max(0, Math.min(workingDays, request.getPresentDays()));
-            slip.setPresentDays(present);
-            slip.setLeaveDays(workingDays - present);
-        }
-
         if (request.getBonus() != null) {
-            slip.setBonus(request.getBonus().max(BigDecimal.ZERO));
+            slip.setBonus(amount(request.getBonus()));
         }
         if (request.getOvertimeAmount() != null) {
-            slip.setOvertimeAmount(request.getOvertimeAmount().max(BigDecimal.ZERO));
+            slip.setOvertimeAmount(amount(request.getOvertimeAmount()));
         }
         if (request.getDeductionsAdjustment() != null) {
-            slip.setDeductionsAdjustment(request.getDeductionsAdjustment().max(BigDecimal.ZERO));
+            slip.setDeductionsAdjustment(amount(request.getDeductionsAdjustment()));
         }
         if (request.getBasicSalary() != null) {
-            slip.setBasicSalary(request.getBasicSalary().max(BigDecimal.ZERO));
+            slip.setBasicSalary(amount(request.getBasicSalary()));
         }
         if (request.getHra() != null) {
-            slip.setHra(request.getHra().max(BigDecimal.ZERO));
+            slip.setHra(amount(request.getHra()));
         }
         if (request.getSpecialAllowance() != null) {
-            slip.setSpecialAllowance(request.getSpecialAllowance().max(BigDecimal.ZERO));
+            slip.setSpecialAllowance(amount(request.getSpecialAllowance()));
         }
         if (request.getPfDeduction() != null) {
-            slip.setPfDeduction(request.getPfDeduction().max(BigDecimal.ZERO));
+            slip.setPfDeduction(amount(request.getPfDeduction()));
         }
         if (request.getIncomeTax() != null) {
-            slip.setIncomeTax(request.getIncomeTax().max(BigDecimal.ZERO));
+            slip.setIncomeTax(amount(request.getIncomeTax()));
         }
         if (request.getHrRemarks() != null && !request.getHrRemarks().isBlank()) {
             slip.setHrRemarks(request.getHrRemarks().trim());
@@ -200,31 +202,9 @@ public class PayrollService {
         slip.setAdjustedBy(hrEmail);
         slip.setAdjustedAt(LocalDateTime.now());
 
-        // Recalculate Gross Salary
-        BigDecimal basic = slip.getBasicSalary() != null ? slip.getBasicSalary() : BigDecimal.ZERO;
-        BigDecimal hra = slip.getHra() != null ? slip.getHra() : BigDecimal.ZERO;
-        BigDecimal special = slip.getSpecialAllowance() != null ? slip.getSpecialAllowance() : BigDecimal.ZERO;
-        BigDecimal otherAllowances = slip.getOtherAllowances() != null ? slip.getOtherAllowances() : BigDecimal.ZERO;
-        BigDecimal bonus = slip.getBonus() != null ? slip.getBonus() : BigDecimal.ZERO;
-        BigDecimal overtime = slip.getOvertimeAmount() != null ? slip.getOvertimeAmount() : BigDecimal.ZERO;
+        total(slip);
+        if (Boolean.TRUE.equals(request.getApproveImmediately())) verifyCurrent(slip);
 
-        BigDecimal gross = basic.add(hra).add(special).add(otherAllowances).add(bonus).add(overtime);
-        slip.setGrossSalary(gross);
-
-        // Recalculate Total Deductions
-        BigDecimal pf = slip.getPfDeduction() != null ? slip.getPfDeduction() : BigDecimal.ZERO;
-        BigDecimal pt = slip.getProfessionalTax() != null ? slip.getProfessionalTax() : BigDecimal.ZERO;
-        BigDecimal it = slip.getIncomeTax() != null ? slip.getIncomeTax() : BigDecimal.ZERO;
-        BigDecimal otherDed = slip.getOtherDeductions() != null ? slip.getOtherDeductions() : BigDecimal.ZERO;
-        BigDecimal dedAdj = slip.getDeductionsAdjustment() != null ? slip.getDeductionsAdjustment() : BigDecimal.ZERO;
-
-        BigDecimal totalDed = pf.add(pt).add(it).add(otherDed).add(dedAdj);
-        slip.setTotalDeductions(totalDed);
-
-        // Recalculate Net Salary
-        BigDecimal reimbursements = slip.getReimbursements() != null ? slip.getReimbursements() : BigDecimal.ZERO;
-        BigDecimal net = gross.subtract(totalDed).add(reimbursements);
-        slip.setNetSalary(net.max(BigDecimal.ZERO));
 
         if (Boolean.TRUE.equals(request.getApproveImmediately())) {
             slip.setStatus(PayrollStatus.APPROVED);
@@ -237,19 +217,20 @@ public class PayrollService {
             slip = payrollSlipRepository.save(slip);
         }
 
-        log.info("Payroll slip #{} adjusted by {}: netSalary={}, remarks={}",
-            slip.getId(), hrEmail, slip.getNetSalary(), slip.getHrRemarks());
+        log.info("Payroll slip #{} adjusted by {}", slip.getId(), hrEmail);
         auditService.log("PAYROLL_SLIP_ADJUSTED", "PAYROLL", slip.getId(),
             "Adjusted payroll for " + slip.getEmployee().getFullName() + " (Period: " + slip.getMonth() + "/" + slip.getYear() + ", Net: ₹" + slip.getNetSalary() + ", Remarks: " + slip.getHrRemarks() + ")");
         return slip;
     }
 
     public PayrollSlip approve(Long slipId, String approverEmail) {
-        PayrollSlip slip = payrollSlipRepository.findById(slipId)
+        PayrollSlip slip = payrollSlipRepository.lockSlip(slipId, TenantContext.getTenantId())
             .orElseThrow(() -> new ResourceNotFoundException("PayrollSlip", "id", slipId));
         if (slip.getStatus() == PayrollStatus.PAID) {
-            return slip;
+            throw new BadRequestException("Paid payroll cannot be approved again");
         }
+        requireDraft(slip);
+        verifyCurrent(slip);
         slip.setStatus(PayrollStatus.APPROVED);
         slip = payrollSlipRepository.save(slip);
         sendPayrollEmail(slip);
@@ -261,25 +242,24 @@ public class PayrollService {
 
     public Map<String, Object> approveAll(int month, int year, String approverEmail) {
         String tenantId = TenantContext.getTenantId();
-        List<PayrollSlip> slips = payrollSlipRepository.findByTenantIdAndMonthAndYear(tenantId, month, year);
+        List<PayrollSlip> slips = payrollSlipRepository.lockPeriod(tenantId, month, year);
         int approvedCount = 0;
         BigDecimal totalNet = BigDecimal.ZERO;
 
         for (PayrollSlip slip : slips) {
             if (slip.getStatus() == PayrollStatus.DRAFT || slip.getStatus() == PayrollStatus.PROCESSED) {
+                verifyCurrent(slip);
                 slip.setStatus(PayrollStatus.APPROVED);
                 payrollSlipRepository.save(slip);
                 sendPayrollEmail(slip);
                 approvedCount++;
-            }
-            if (slip.getNetSalary() != null) {
                 totalNet = totalNet.add(slip.getNetSalary());
             }
         }
 
         Map<String, Object> result = new HashMap<>();
         result.put("approvedCount", approvedCount);
-        result.put("totalNetDisbursed", totalNet);
+        result.put("approvedNet", totalNet);
         result.put("month", month);
         result.put("year", year);
         log.info("Batch payroll approved: {} slips finalized for month={}/{} by {}", approvedCount, month, year, approverEmail);
@@ -290,20 +270,22 @@ public class PayrollService {
 
     public Map<String, Object> markBatchPaid(int month, int year, String paymentRef) {
         String tenantId = TenantContext.getTenantId();
-        List<PayrollSlip> slips = payrollSlipRepository.findByTenantIdAndMonthAndYear(tenantId, month, year);
+        List<PayrollSlip> slips = payrollSlipRepository.lockPeriod(tenantId, month, year);
+        if (paymentRef == null || paymentRef.isBlank() || paymentRef.trim().length() > 100)
+            throw new BadRequestException("A payment reference of up to 100 characters is required");
         int marked = 0;
         for (PayrollSlip slip : slips) {
             if (slip.getStatus() == PayrollStatus.APPROVED) {
                 slip.setStatus(PayrollStatus.PAID);
                 slip.setPaidAt(LocalDateTime.now());
-                if (paymentRef != null && !paymentRef.isBlank()) {
-                    slip.setPaymentReference(paymentRef);
-                }
+                slip.setPaymentReference(paymentRef.trim());
+                expenseService.settleClaims(slip);
                 payrollSlipRepository.save(slip);
                 marked++;
             }
         }
         Map<String, Object> res = new HashMap<>();
+        res.put("paidCount", marked);
         res.put("markedPaidCount", marked);
         res.put("month", month);
         res.put("year", year);
@@ -394,17 +376,15 @@ public class PayrollService {
     @Transactional(readOnly = true)
     public Optional<PayrollSlip> getSlip(Long empId, int month, int year) {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getName() != null) {
-            boolean isHrOrAdmin = auth.getAuthorities().stream()
-                    .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ROLE_HR") || a.getAuthority().equals("ROLE_SUPER_ADMIN"));
-            if (!isHrOrAdmin) {
-                Employee callerEmp = employeeRepository.findByEmail(auth.getName()).orElse(null);
-                if (callerEmp == null || !callerEmp.getId().equals(empId)) {
-                    throw new org.springframework.security.access.AccessDeniedException("Access denied: You can only view your own payslip.");
-                }
-            }
-        }
-        return payrollSlipRepository.findByEmployeeIdAndMonthAndYear(empId, month, year);
+        if (auth == null || !auth.isAuthenticated())
+            throw new org.springframework.security.access.AccessDeniedException("Authentication required");
+        boolean elevated = auth.getAuthorities().stream()
+                .anyMatch(a -> java.util.Set.of("ROLE_ADMIN", "ROLE_HR", "ROLE_SUPER_ADMIN").contains(a.getAuthority()));
+        if (!elevated && employeeRepository.findByEmail(auth.getName())
+                .filter(e -> e.getId().equals(empId)).isEmpty())
+            throw new org.springframework.security.access.AccessDeniedException("Only your own payslip is available");
+        return payrollSlipRepository.findByEmployeeIdAndMonthAndYear(empId, month, year)
+                .filter(s -> elevated || s.getStatus() == PayrollStatus.APPROVED || s.getStatus() == PayrollStatus.PAID);
     }
 
     @Transactional(readOnly = true)
@@ -419,20 +399,15 @@ public class PayrollService {
         List<PayrollSlip> slips = payrollSlipRepository.findByTenantIdAndMonthAndYear(tenantId, month, year);
         List<BankDisbursementDto> list = new ArrayList<>();
         for (PayrollSlip slip : slips) {
-            // Exclude failed slips
-            if (slip.getStatus() == PayrollStatus.FAILED) {
-                continue;
-            }
+            if (slip.getStatus() != PayrollStatus.APPROVED || slip.getNetSalary() == null
+                    || slip.getNetSalary().signum() <= 0) continue;
             Employee emp = slip.getEmployee();
-            String accNo = emp.getBankAccountNumber() != null && !emp.getBankAccountNumber().isBlank()
-                ? emp.getBankAccountNumber()
-                : "PENDING_UPDATE";
-            String ifsc = emp.getIfscCode() != null && !emp.getIfscCode().isBlank()
-                ? emp.getIfscCode()
-                : "HDFC0000001";
-            String bankName = emp.getBankName() != null && !emp.getBankName().isBlank()
-                ? emp.getBankName()
-                : "HDFC Bank";
+            String accNo = emp.getBankAccountNumber();
+            String ifsc = emp.getIfscCode();
+            String bankName = emp.getBankName();
+            if (accNo == null || accNo.isBlank() || ifsc == null || ifsc.isBlank()
+                    || bankName == null || bankName.isBlank())
+                throw new BadRequestException("Complete bank details for " + emp.getEmployeeNumber());
             String pType = (slip.getNetSalary() != null && slip.getNetSalary().compareTo(new BigDecimal("200000")) >= 0)
                 ? "RTGS" : "NEFT";
 
@@ -494,6 +469,13 @@ public class PayrollService {
     }
 
     private void sendPayrollEmail(PayrollSlip slip) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() { deliverPayrollEmail(slip); }
+                });
+    }
+
+    private void deliverPayrollEmail(PayrollSlip slip) {
         try {
             Employee emp = slip.getEmployee();
             if (emp != null && emp.getEmail() != null) {
@@ -511,14 +493,31 @@ public class PayrollService {
         }
     }
 
-    private int getWorkingDays(int year, int month) {
-        YearMonth ym = YearMonth.of(year, month);
-        int count = 0;
-        for (int d = 1; d <= ym.lengthOfMonth(); d++) {
-            DayOfWeek dow = LocalDate.of(year, month, d).getDayOfWeek();
-            if (dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY) count++;
-        }
-        return count;
+    private void requireDraft(PayrollSlip slip) {
+        if (slip.getStatus() != PayrollStatus.DRAFT && slip.getStatus() != PayrollStatus.PROCESSED)
+            throw new BadRequestException("Only a draft can be adjusted or approved");
+    }
+
+    private BigDecimal amount(BigDecimal value) {
+        if (value.signum() < 0 || value.stripTrailingZeros().scale() > 2 || value.precision() - value.scale() > 10)
+            throw new BadRequestException("Enter a non-negative amount with at most two decimal places");
+        return value;
+    }
+
+    private void total(PayrollSlip slip) {
+        BigDecimal gross = sum(slip.getBasicSalary(), slip.getHra(), slip.getSpecialAllowance(),
+                slip.getOtherAllowances(), slip.getBonus(), slip.getOvertimeAmount());
+        BigDecimal deductions = sum(slip.getPfDeduction(), slip.getProfessionalTax(), slip.getIncomeTax(),
+                slip.getOtherDeductions(), slip.getDeductionsAdjustment());
+        BigDecimal net = sum(gross, slip.getReimbursements()).subtract(deductions);
+        if (net.signum() < 0) throw new BadRequestException("Deductions exceed earnings and reimbursements");
+        slip.setGrossSalary(amount(gross));
+        slip.setTotalDeductions(amount(deductions));
+        slip.setNetSalary(amount(net));
+    }
+
+    private BigDecimal sum(BigDecimal... values) {
+        return Arrays.stream(values).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private BigDecimal getProfessionalTax(BigDecimal monthlySalary) {

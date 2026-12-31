@@ -152,11 +152,13 @@ const Sidebar: React.FC = () => {
           latitude: 0.0,
           longitude: 0.0,
           remarks: 'Auto clocked-out during portal sign-out'
-        }).catch(() => {})
+        })
         toast.success('Shift closed & punched out successfully!')
       }
       await dispatch(logoutUser())
       navigate('/login')
+    } catch {
+      toast.error('Clock-out failed. Check your attendance before signing out.')
     } finally {
       setLoggingOut(false)
       setLogoutModalOpen(false)

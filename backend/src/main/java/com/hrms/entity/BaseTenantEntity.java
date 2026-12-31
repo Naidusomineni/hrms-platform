@@ -21,6 +21,10 @@ public abstract class BaseTenantEntity extends BaseEntity {
 
     @PrePersist
     protected void ensureTenantId() {
+        if (TenantContext.isDedicated() && tenantId != null && !tenantId.isBlank()
+                && !tenantId.equals(TenantContext.getTenantId())) {
+            throw new IllegalStateException("Tenant mismatch");
+        }
         if (this.tenantId == null || this.tenantId.isBlank()) {
             this.tenantId = TenantContext.getTenantId();
         }

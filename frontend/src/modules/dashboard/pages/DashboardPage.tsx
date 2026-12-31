@@ -22,7 +22,8 @@ const statusBadge: Record<string, string> = {
 const DashboardPage: React.FC = () => {
   const { user } = useAppSelector(s => s.auth)
   const navigate = useNavigate()
-  const isAdminHR = ['ROLE_ADMIN','ROLE_HR','ROLE_SUPER_ADMIN','ROLE_IT_ADMIN'].includes(user?.role || '')
+  const isAdminHR = ['ROLE_ADMIN','ROLE_HR'].includes(user?.role || '')
+  const [attempt, setAttempt] = useState(0)
   const [stats, setStats] = useState<DashboardStats | null>(null)
   const [loading, setLoading] = useState<boolean>(isAdminHR)
 
@@ -30,9 +31,9 @@ const DashboardPage: React.FC = () => {
     if (!isAdminHR) return
     dashboardAPI.getAdminStats()
       .then(r => setStats(r.data?.data || null))
-      .catch(console.error)
+      .catch(() => setStats(null))
       .finally(() => setLoading(false))
-  }, [isAdminHR])
+  }, [isAdminHR, attempt])
 
   const greeting = () => {
     const h = new Date().getHours()
@@ -42,6 +43,16 @@ const DashboardPage: React.FC = () => {
   }
 
   if (loading) return <div className="flex items-center justify-center h-64"><Spinner size="lg" /></div>
+
+  if (isAdminHR && !stats) {
+    return <div role="alert" className="card p-6">
+      <p>Dashboard data could not be loaded.</p>
+      <button className="mt-3 font-semibold text-primary-700" onClick={() => {
+        setLoading(true)
+        setAttempt(value => value + 1)
+      }}>Try again</button>
+    </div>
+  }
 
   if (!isAdminHR) {
     return (

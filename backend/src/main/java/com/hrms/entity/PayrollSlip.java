@@ -83,6 +83,16 @@ public class PayrollSlip extends BaseTenantEntity {
     @Column(name = "working_days")
     private Integer workingDays;
 
+    @Column(name = "eligible_days")
+    private Integer eligibleDays;
+
+    @Column(name = "payable_days", precision = 5, scale = 1)
+    private BigDecimal payableDays;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "salary_basis", precision = 14, scale = 2)
+    private BigDecimal salaryBasis;
+
     @Column(name = "present_days")
     private Integer presentDays;
 

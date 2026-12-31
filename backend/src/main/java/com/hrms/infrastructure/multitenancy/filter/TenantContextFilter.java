@@ -31,7 +31,7 @@ public class TenantContextFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        String tenantId = resolveTenantId(request);
+        String tenantId = TenantContext.isDedicated() ? TenantContext.getTenantId() : resolveTenantId(request);
 
         TenantContext.setTenantId(tenantId);
         response.setHeader(TENANT_HEADER, TenantContext.getTenantId());

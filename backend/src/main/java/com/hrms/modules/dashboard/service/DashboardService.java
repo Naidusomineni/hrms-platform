@@ -75,8 +75,8 @@ public class DashboardService {
 
         // Upcoming birthdays (next 7 days)
         LocalDate nextWeek = today.plusDays(7);
-        int startDay = today.getDayOfYear();
-        int endDay = nextWeek.getDayOfYear();
+        int startDay = today.getMonthValue() * 100 + today.getDayOfMonth();
+        int endDay = nextWeek.getMonthValue() * 100 + nextWeek.getDayOfMonth();
         List<Map<String, Object>> birthdays = (endDay >= startDay
             ? employeeRepository.findUpcomingBirthdaysBetweenForTenant(tenantId, startDay, endDay)
             : employeeRepository.findUpcomingBirthdaysWrapForTenant(tenantId, startDay, endDay))

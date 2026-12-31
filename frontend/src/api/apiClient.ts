@@ -14,7 +14,8 @@ const apiClient = axios.create({
   timeout: 30000,
   withCredentials: true,
   headers: {
-    'Content-Type': 'application/json'
+    'Content-Type': 'application/json',
+    'X-HRMS-Client': 'browser'
   }
 })
 
@@ -32,13 +33,47 @@ apiClient.interceptors.request.use(
       delete config.headers['Authorization']
     }
 
-    const tenantId = localStorage.getItem('tenant_id') || 'default'
-    config.headers['X-Tenant-ID'] = tenantId
+    const tenantId = localStorage.getItem('tenant_id')
+    if (tenantId) config.headers['X-Tenant-ID'] = tenantId
 
     return config
   },
   (error) => Promise.reject(error)
 )
+
+let refreshing: Promise<string> | undefined
+let signingOut = false
+
+export function clearSession() {
+  for (const key of ['accessToken', 'refreshToken', 'hrms_user', 'tenant_id']) localStorage.removeItem(key)
+}
+
+export async function signOut() {
+  signingOut = true
+  try {
+    // Let any rotation finish before asking the server to revoke the newest cookie.
+    await refreshing?.catch(() => undefined)
+    await apiClient.post('/v1/auth/logout', {})
+  } finally {
+    clearSession()
+    signingOut = false
+  }
+}
+
+function refreshSession() {
+  if (!refreshing) {
+    const prior = localStorage.getItem('accessToken')
+    refreshing = apiClient.post<ApiResponse<{ accessToken: string }>>('/v1/auth/refresh', {})
+      .then(({ data }) => {
+        const token = data.data?.accessToken
+        if (!token || !prior || prior !== localStorage.getItem('accessToken')) throw new Error('Session changed')
+        localStorage.setItem('accessToken', token)
+        return token
+      })
+      .finally(() => { refreshing = undefined })
+  }
+  return refreshing
+}
 
 // Handle errors & unauthorized token refresh
 apiClient.interceptors.response.use(
@@ -66,35 +101,24 @@ apiClient.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    // If unauthorized and not already retried, try refresh once
-    const isLoginEndpoint = originalRequest?.url?.includes('/v1/auth/login')
-    if (error.response?.status === 401 && !originalRequest?._retry && !isLoginEndpoint && originalRequest) {
+    const url = originalRequest?.url || ''
+    const sessionEndpoint = /^\/v1\/auth\/(login|register|refresh|logout)(?:[/?]|$)/.test(url)
+    const current = localStorage.getItem('accessToken')
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry &&
+        !sessionEndpoint && !signingOut && current && originalRequest.headers.Authorization === 'Bearer ' + current) {
       originalRequest._retry = true
-      const refreshToken = localStorage.getItem('refreshToken')
-      return apiClient.post<ApiResponse<{ accessToken: string; refreshToken?: string }>>(
-        '/v1/auth/refresh',
-        refreshToken ? { refreshToken } : {}
-      )
-        .then(res => {
-          const data = res.data?.data  
-          if (data?.accessToken) {
-            localStorage.setItem('accessToken', data.accessToken)
-            if (data.refreshToken) {
-              localStorage.setItem('refreshToken', data.refreshToken)
-            }
-            apiClient.defaults.headers.common['Authorization'] = `Bearer ${data.accessToken}`
-            originalRequest.headers['Authorization'] = `Bearer ${data.accessToken}`
-            return apiClient(originalRequest)
-          }
-          throw new Error('Missing accessToken in refresh response')
-        })
-        .catch(() => {
-          localStorage.removeItem('accessToken')
-          localStorage.removeItem('refreshToken')
-          localStorage.removeItem('hrms_user')
-          window.location.href = '/login'
-          return Promise.reject(error)
-        })
+      return refreshSession().then(token => {
+        if (signingOut) return Promise.reject(error)
+        originalRequest.headers.Authorization = 'Bearer ' + token
+        return apiClient(originalRequest)
+      }, refreshError => {
+        if (!signingOut && current === localStorage.getItem('accessToken') &&
+            [400, 401, 403].includes(refreshError.response?.status)) {
+          clearSession()
+          window.location.assign('/login')
+        }
+        return Promise.reject(refreshError)
+      })
     }
 
     return Promise.reject(error)

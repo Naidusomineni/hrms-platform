@@ -23,6 +23,7 @@ import java.util.Map;
  * Global tables (users, roles, tenants, subscriptions) fall back cleanly to the public schema.
  */
 @Component
+@org.springframework.context.annotation.Profile("!prod")
 @Slf4j
 @RequiredArgsConstructor
 public class SchemaMultiTenantConnectionProvider implements MultiTenantConnectionProvider<String>, HibernatePropertiesCustomizer {

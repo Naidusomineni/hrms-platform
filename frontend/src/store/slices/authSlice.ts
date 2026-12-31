@@ -1,4 +1,5 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
+import { signOut } from '../../api/apiClient';
 import { authAPI } from '../../api/authAPI';
 import toast from 'react-hot-toast';
 import { User, AuthResponse, LoginCredentials } from '../../types';
@@ -17,7 +18,10 @@ export const loginUser = createAsyncThunk<AuthResponse, LoginCredentials, { reje
     try {
       const res = await authAPI.login(creds);
       const data = res.data.data;
-      localStorage.setItem('refreshToken', data.refreshToken);
+      if (!data.accessToken) {
+        return rejectWithValue(data.totpEnabled ? 'Enter your two-factor code' : 'Login did not return a session');
+      }
+      localStorage.removeItem('refreshToken');
       localStorage.setItem('accessToken', data.accessToken);
       if (data.tenantId) {
         localStorage.setItem('tenant_id', data.tenantId);
@@ -57,7 +61,7 @@ export const registerUser = createAsyncThunk<AuthResponse, any, { rejectValue: s
     try {
       const res = await authAPI.register(data);
       const d = res.data.data;
-      localStorage.setItem('refreshToken', d.refreshToken);
+      localStorage.removeItem('refreshToken');
       localStorage.setItem('accessToken', d.accessToken);
       localStorage.setItem(
         'hrms_user',
@@ -83,32 +87,14 @@ export const registerUser = createAsyncThunk<AuthResponse, any, { rejectValue: s
 
 export const logoutUser = createAsyncThunk<void, void>('auth/logout', async () => {
   try {
-    const rt = localStorage.getItem('refreshToken');
-    localStorage.removeItem('accessToken');
-    if (rt) await authAPI.logout(rt);
-  } finally {
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('hrms_user');
+    await signOut();
+  } catch {
+    toast.error('Signed out locally. Server logout could not be confirmed.');
   }
 });
 
-export const refreshAccessToken = createAsyncThunk<AuthResponse, void, { rejectValue: string }>(
-  'auth/refreshToken',
-  async (_, { rejectWithValue }) => {
-    try {
-      const rt = localStorage.getItem('refreshToken');
-      if (!rt) throw new Error('No refresh token');
-      const res = await authAPI.refresh({ refreshToken: rt });
-      return res.data.data;
-    } catch {
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('hrms_user');
-      return rejectWithValue('Session expired');
-    }
-  }
-);
-
+// Discard legacy browser-readable refresh credentials on upgrade.
+localStorage.removeItem('refreshToken');
 const stored = localStorage.getItem('hrms_user');
 let initialUser: User | null = null;
 if (stored) {
@@ -122,7 +108,7 @@ if (stored) {
 const initialState: AuthState = {
   user: initialUser,
   accessToken: localStorage.getItem('accessToken'),
-  isAuthenticated: !!initialUser,
+  isAuthenticated: !!initialUser && !!localStorage.getItem('accessToken'),
   loading: false,
   error: null,
 };
@@ -169,6 +155,7 @@ const authSlice = createSlice({
           role: payload.role,
           emailVerified: payload.emailVerified,
           profilePicture: payload.profilePicture,
+          mustChangePassword: Boolean(payload.mustChangePassword),
           tenantId: payload.tenantId || 'default',
         };
       })
@@ -189,26 +176,6 @@ const authSlice = createSlice({
       })
       .addCase(registerUser.rejected, setError)
       .addCase(logoutUser.fulfilled, state => {
-        state.user = null;
-        state.accessToken = null;
-        state.isAuthenticated = false;
-      })
-      .addCase(refreshAccessToken.fulfilled, (state, { payload }) => {
-        localStorage.setItem('accessToken', payload.accessToken);
-        state.accessToken = payload.accessToken;
-        state.isAuthenticated = true;
-        if (payload.fullName) {
-          state.user = {
-            userId: payload.userId,
-            employeeId: payload.employeeId,
-            email: payload.email,
-            fullName: payload.fullName,
-            role: payload.role,
-          };
-          localStorage.setItem('hrms_user', JSON.stringify(state.user));
-        }
-      })
-      .addCase(refreshAccessToken.rejected, state => {
         state.user = null;
         state.accessToken = null;
         state.isAuthenticated = false;

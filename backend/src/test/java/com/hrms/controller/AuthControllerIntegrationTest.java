@@ -73,4 +73,30 @@ class AuthControllerIntegrationTest {
                 .get("/v1/employees"))
             .andExpect(status().isUnauthorized());
     }
+    @Test
+    void browserSessionUsesHttpOnlyCookieAndRevokesOnLogout() throws Exception {
+        var login = mockMvc.perform(post("/v1/auth/login")
+                .header("X-HRMS-Client", "browser")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(java.util.Map.of(
+                    "email", "admin@hrms.com", "password", "Admin@123"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie().httpOnly("refreshToken", true))
+            .andReturn().getResponse();
+        var cookie = login.getCookie("refreshToken");
+        var refresh = mockMvc.perform(post("/v1/auth/refresh")
+                .header("X-HRMS-Client", "browser").cookie(cookie)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+            .andReturn().getResponse();
+        var rotated = refresh.getCookie("refreshToken");
+        org.junit.jupiter.api.Assertions.assertNotEquals(cookie.getValue(), rotated.getValue());
+        String token = objectMapper.readTree(refresh.getContentAsString()).at("/data/accessToken").asText();
+        mockMvc.perform(post("/v1/auth/logout").servletPath("/v1/auth/logout")
+                .header("Authorization", "Bearer " + token).cookie(rotated))
+            .andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie().maxAge("refreshToken", 0));
+    }
 }

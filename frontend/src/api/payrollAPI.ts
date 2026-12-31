@@ -7,7 +7,7 @@ export const payrollAPI = {
     apiClient.post<ApiResponse<PayrollSlip>>('/v1/payroll/process', null, { params: { employeeId: empId, month, year } }),
 
   processAll: (month: number, year: number) =>
-    apiClient.post<ApiResponse<{ processedCount: number; totalNetDisbursed: number }>>('/v1/payroll/process-all', null, { params: { month, year } }),
+    apiClient.post<ApiResponse<{ processedCount: number; draftNet: number; skipped: number; issues: { employeeNumber: string; reason: string }[] }>>('/v1/payroll/process-all', null, { params: { month, year } }),
 
   // HR Register, Summaries & Queries
   getPayrollRegister: (params?: PaginationParams & { month?: number; year?: number; status?: string; search?: string }) =>
@@ -27,7 +27,7 @@ export const payrollAPI = {
     apiClient.post<ApiResponse<{ approvedCount: number }>>('/v1/payroll/approve-all', null, { params: { month, year } }),
 
   markPaid: (month: number, year: number, paymentRef: string) =>
-    apiClient.post<ApiResponse<void>>('/v1/payroll/mark-paid', null, { params: { month, year, paymentRef } }),
+    apiClient.post<ApiResponse<{ paidCount: number; paymentReference: string }>>('/v1/payroll/mark-paid', null, { params: { month, year, paymentRef } }),
 
   // Bank Disbursement
   getBankBatch: (month: number, year: number) =>

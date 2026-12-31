@@ -5,7 +5,7 @@ import * as yup from 'yup'
 import { useNavigate } from 'react-router-dom'
 import { useSelector, useDispatch } from 'react-redux'
 import { authAPI } from '../../../api/authAPI'
-import { updateCurrentUser, logoutUser } from '../../../store/slices/authSlice'
+import { logoutUser } from '../../../store/slices/authSlice'
 import { Input, Button, Card, CardBody, Alert } from '../../../components/common'
 import { ShieldCheck, Lock, ArrowRight, LogOut, CheckCircle2 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -43,10 +43,9 @@ const FirstLoginChangePasswordPage = () => {
         currentPassword: data.currentPassword,
         newPassword: data.newPassword,
       })
-      dispatch(updateCurrentUser({ mustChangePassword: false }))
-      toast.success('Permanent password set successfully! Welcome aboard.')
-      const home = user?.role === 'ROLE_EMPLOYEE' ? '/profile' : '/dashboard'
-      navigate(home, { replace: true })
+      await dispatch(logoutUser())
+      toast.success('Password updated. Sign in with your new password.')
+      navigate('/login', { replace: true })
     } catch (err) {
       toast.error(err.userFriendlyMessage || err.response?.data?.message || 'Failed to update password')
     }

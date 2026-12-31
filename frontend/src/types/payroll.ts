@@ -14,6 +14,10 @@ export interface PayrollSlip {
   month: number;
   year: number;
   workingDays: number;
+  eligibleDays?: number | null;
+  payableDays?: number | null;
+  otherAllowances?: number;
+  otherDeductions?: number;
   presentDays: number;
   leaveDays: number;
   basicSalary: number;

@@ -11,6 +11,10 @@ import java.util.List;
 
 @Repository
 public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from LeaveRequest e where e.id = :id and e.tenantId = :tenant")
+    java.util.Optional<LeaveRequest> lockRequest(@Param("id") Long id, @Param("tenant") String tenant);
+
     Page<LeaveRequest> findByEmployeeIdOrderByCreatedAtDesc(Long employeeId, Pageable pageable);
     Page<LeaveRequest> findByStatusOrderByCreatedAtAsc(LeaveStatus status, Pageable pageable);
     Long countByStatus(LeaveStatus status);

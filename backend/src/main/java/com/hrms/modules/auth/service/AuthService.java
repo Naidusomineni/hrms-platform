@@ -165,6 +165,7 @@ public class AuthService {
 
     // ── LOGIN ─────────────────────────────────────────────────────
 
+    @Transactional(noRollbackFor = BadCredentialsException.class)
     public AuthResponse login(LoginRequest request, HttpServletRequest httpRequest) {
         String ipAddress = extractIpAddress(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
@@ -264,7 +265,7 @@ public class AuthService {
 
     // ── REFRESH TOKEN (with rotation) ─────────────────────────────
 
-    @Transactional
+    @Transactional(noRollbackFor = TokenRefreshException.class)
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         String requestToken = request.getRefreshToken();
 
@@ -290,7 +291,7 @@ public class AuthService {
 
         User user = refreshToken.getUser();
         UserDetails userDetails = userDetailsService.loadUserByUsername(user.getEmail());
-        String newAccessToken = jwtUtils.generateToken(userDetails);
+        String newAccessToken = jwtUtils.generateToken(userDetails, user.getTenantId());
         RefreshToken newRefreshToken = createRefreshToken(user,
             refreshToken.getIpAddress(), refreshToken.getDeviceInfo());
 
@@ -298,6 +299,14 @@ public class AuthService {
     }
 
     // ── LOGOUT ────────────────────────────────────────────────────
+
+    public void revokeAccessToken(String authorization) {
+        if (authorization != null && authorization.startsWith("Bearer ")) {
+            String token = authorization.substring(7);
+            tokenBlacklistService.blacklistToken(token,
+                    jwtUtils.extractClaim(token, io.jsonwebtoken.Claims::getExpiration).toInstant());
+        }
+    }
 
     @Transactional
     public void logout(String refreshToken) {

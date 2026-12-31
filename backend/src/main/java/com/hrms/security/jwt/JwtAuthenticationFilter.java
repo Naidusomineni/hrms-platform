@@ -33,13 +33,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String jwt = parseJwt(request);
             if (jwt != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 String tokenTenant = jwtUtils.extractTenantId(jwt);
+                if (TenantContext.isDedicated() && !TenantContext.getTenantId().equals(tokenTenant)) {
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+                    return;
+                }
                 if (tokenTenant != null && !tokenTenant.isBlank()) {
                     TenantContext.setTenantId(tokenTenant);
                 }
                 String username = jwtUtils.extractUsername(jwt);
                 if (username != null && !tokenBlacklistService.isTokenBlacklisted(jwt)) {
                     UserDetails userDetails = userDetailsService.loadUserByUsername(username);
-                    if (jwtUtils.isTokenValid(jwt, userDetails)) {
+                    if (userDetails.isEnabled() && userDetails.isAccountNonLocked() && jwtUtils.isTokenValid(jwt, userDetails)) {
+                        String path = request.getServletPath();
+                        if (userDetails.getAuthorities().stream().anyMatch(a -> "PASSWORD_CHANGE_REQUIRED".equals(a.getAuthority()))
+                                && !path.equals("/v1/auth/change-password") && !path.equals("/v1/auth/logout")
+                                && !path.equals("/v1/tenants/current")) {
+                            response.sendError(HttpServletResponse.SC_FORBIDDEN, "Password change required");
+                            return;
+                        }
                         var authToken = new UsernamePasswordAuthenticationToken(
                             userDetails, null, userDetails.getAuthorities());
                         authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

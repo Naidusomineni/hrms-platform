@@ -37,6 +37,7 @@ import static org.mockito.Mockito.*;
 @DisplayName("AuthService Unit Tests")
 class AuthServiceTest {
 
+    @Mock private com.hrms.common.audit.AuditService auditService;
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private LoginHistoryRepository loginHistoryRepository;
@@ -153,7 +154,7 @@ class AuthServiceTest {
         when(authenticationManager.authenticate(any())).thenReturn(auth);
         when(userRepository.findByEmail("john@test.com")).thenReturn(Optional.of(mockUser));
         when(userRepository.save(any())).thenReturn(mockUser);
-        when(jwtUtils.generateToken(any())).thenReturn("access-token");
+        when(jwtUtils.generateToken(any(), eq(mockUser.getTenantId()))).thenReturn("access-token");
         when(refreshTokenRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(loginHistoryRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 

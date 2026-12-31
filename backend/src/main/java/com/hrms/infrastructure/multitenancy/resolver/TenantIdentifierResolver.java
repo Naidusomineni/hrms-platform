@@ -13,6 +13,7 @@ import java.util.Map;
  * Bridges ThreadLocal TenantContext to Hibernate 6 Multi-Tenancy SPI.
  */
 @Component
+@org.springframework.context.annotation.Profile("!prod")
 public class TenantIdentifierResolver implements CurrentTenantIdentifierResolver<String>, HibernatePropertiesCustomizer {
 
     public static final String DEFAULT_TENANT = "eoxys";

@@ -8,7 +8,7 @@
     "build": "vite build",
     "type-check": "tsc --noEmit",
     "preview": "vite preview",
-    "lint": "eslint . --ext js,jsx --report-unused-disable-directives",
+    "lint": "eslint src e2e --ext .js,.jsx,.ts,.tsx --report-unused-disable-directives",
     "test:e2e": "playwright test",
     "test:e2e:ci": "npx playwright install chromium && playwright test --project=chromium"
   },
@@ -45,6 +45,9 @@
     "yup": "^1.4.0"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.21",
+    "@babel/eslint-parser": "^7.29.20",
+    "@babel/plugin-syntax-typescript": "^7.29.17",
     "@playwright/test": "^1.44.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

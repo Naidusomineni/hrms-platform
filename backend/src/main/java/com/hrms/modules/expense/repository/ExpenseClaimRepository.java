@@ -25,11 +25,15 @@ public interface ExpenseClaimRepository extends JpaRepository<ExpenseClaim, Long
 
     Optional<ExpenseClaim> findByTenantIdAndClaimNumber(String tenantId, String claimNumber);
 
-    @Query("SELECT e FROM ExpenseClaim e WHERE e.tenantId = :tenantId AND e.employee.id = :employeeId AND e.status = :status")
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    List<ExpenseClaim> findByTenantIdAndPayrollSlipId(String tenantId, Long slipId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM ExpenseClaim e WHERE e.tenantId = :tenantId AND e.employee.id = :employeeId AND e.status = :status AND e.payrollSlip IS NULL AND e.expenseDate <= :cutoff ORDER BY e.id")
     List<ExpenseClaim> findPendingClaimsForDisbursement(
             @Param("tenantId") String tenantId,
             @Param("employeeId") Long employeeId,
-            @Param("status") ExpenseStatus status
+            @Param("status") ExpenseStatus status, @Param("cutoff") java.time.LocalDate cutoff
     );
 
     @Query("SELECT COUNT(e) FROM ExpenseClaim e WHERE e.tenantId = :tenantId AND e.claimNumber LIKE :pattern")

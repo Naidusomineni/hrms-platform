@@ -54,6 +54,7 @@ import java.util.Set;
  * candidates, announcements, and policy knowledge base articles on first run.
  */
 @Component
+@org.springframework.context.annotation.Profile("(demo | test) & !prod & !production")
 @Slf4j
 @RequiredArgsConstructor
 public class DataInitializer implements CommandLineRunner {

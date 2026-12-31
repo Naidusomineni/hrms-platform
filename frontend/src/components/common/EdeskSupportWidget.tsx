@@ -98,8 +98,32 @@ const EdeskSupportWidget: React.FC = () => {
 
     mountOrRefreshSso();
 
+    const refreshIntervalId = window.setInterval(() => {
+      if (!cancelled) {
+        mountOrRefreshSso();
+      }
+    }, 10 * 60 * 1000);
+
+    const allowedWidgetOrigin = (() => {
+      try {
+        return new URL(appUrl).origin;
+      } catch {
+        return '';
+      }
+    })();
+
+    const onMessage = (ev: MessageEvent) => {
+      if (!allowedWidgetOrigin || ev.origin !== allowedWidgetOrigin) return;
+      if (ev.data && ev.data.type === 'EDESK_REFRESH_SSO') {
+        mountOrRefreshSso();
+      }
+    };
+    window.addEventListener('message', onMessage);
+
     return () => {
       cancelled = true;
+      window.clearInterval(refreshIntervalId);
+      window.removeEventListener('message', onMessage);
     };
   }, [isAuthenticated, user?.email, tenantKey, appUrl, apiBase, accentColor]);
 

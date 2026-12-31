@@ -1,45 +1,67 @@
 import { test, expect } from '@playwright/test'
 
-test.describe('Login page', () => {
-  test('renders login form and shows validation errors', async ({ page }) => {
-    await page.goto('/login')
-
-    await expect(page.getByRole('heading', { name: /welcome back/i })).toBeVisible()
-    await expect(page.getByPlaceholder('you@company.com')).toBeVisible()
-    await expect(page.getByPlaceholder('••••••••')).toBeVisible()
-    await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible()
-
-    await page.getByRole('button', { name: /sign in/i }).click()
-    await expect(page.getByText(/email is required|password is required/i)).toBeVisible()
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    return url.hostname === '127.0.0.1' ? route.continue() : route.abort()
   })
+  await page.route('**/api/**', route => route.fulfill({ json: { data: [] } }))
+  await page.route('**/v1/auth/login', route => route.fulfill({ json: { data: {
+    accessToken: 'test-access', userId: 1, email: 'staff@example.test',
+    fullName: 'Test Staff', role: 'ROLE_EMPLOYEE', tenantId: 'test'
+  } } }))
+  await page.goto('/login')
+})
 
-  test('submits demo credentials and navigates to dashboard', async ({ page }) => {
-    await page.route('**/v1/auth/login', async route => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          data: {
-            accessToken: 'fake-access-token',
-            refreshToken: 'fake-refresh-token',
-            userId: 1,
-            email: 'admin@hrms.com',
-            fullName: 'Admin User',
-            role: 'ROLE_ADMIN',
-            emailVerified: true,
-            profilePicture: ''
-          }
-        })
-      })
+const submit = page => page.getByRole('button', { name: /sign in to workspace/i }).click()
+
+test('login validates required fields and hides demo accounts', async ({ page }) => {
+  await expect(page.getByRole('heading', { name: 'Sign In' })).toBeVisible()
+  await expect(page.getByText('Quick Role Switcher')).toHaveCount(0)
+  await submit(page)
+  await expect(page.getByText('Work email is required')).toBeVisible()
+  await expect(page.getByText(/password must be at least 6/i)).toBeVisible()
+})
+
+async function login(page) {
+  await page.getByPlaceholder('name@company.com').fill('staff@example.test')
+  await page.getByPlaceholder('Enter your account password').fill('test-password')
+  await submit(page)
+  await expect(page).toHaveURL(/dashboard|profile/)
+  await expect(page.getByText('Sign Out', { exact: true }).first()).toBeVisible()
+}
+
+for (const status of [200, 401]) {
+  test('logout clears credentials without refresh on HTTP ' + status, async ({ page }) => {
+    const calls = []
+    await page.route('**/v1/auth/refresh', route => {
+      calls.push('refresh')
+      return route.fulfill({ status: 401, json: {} })
     })
-
-    await page.goto('/login')
-    await page.getByPlaceholder('you@company.com').fill('admin@hrms.com')
-    await page.getByPlaceholder('••••••••').fill('Admin@123')
-    await page.getByRole('button', { name: /sign in/i }).click()
-
-    await expect(page).toHaveURL(/dashboard/)
-    await expect(page.getByRole('heading', { name: /dashboard/i })).toBeVisible()
-    await expect(page.evaluate(() => localStorage.getItem('accessToken'))).resolves.toBe('fake-access-token')
+    await page.route('**/v1/auth/logout', route => {
+      calls.push(route.request().headers().authorization)
+      return route.fulfill({ status, json: {} })
+    })
+    await login(page)
+    await page.getByText('Sign Out', { exact: true }).first().click()
+    await expect(page).toHaveURL(/login/)
+    await page.reload()
+    expect(calls).toEqual(['Bearer test-access'])
+    expect(await page.evaluate(() => ['accessToken', 'refreshToken', 'hrms_user', 'tenant_id']
+      .map(key => localStorage.getItem(key)))).toEqual([null, null, null, null])
   })
+}
+
+test('expired refresh ends the session without a retry loop', async ({ page }) => {
+  await login(page)
+  let attempts = 0
+  await page.route('**/v1/auth/refresh', route => {
+    attempts++
+    return route.fulfill({ status: 401, json: {} })
+  })
+  await page.route('**/v1/tenants/current', route => route.fulfill({ status: 401, json: {} }))
+  await page.reload()
+  await expect(page).toHaveURL(/login/)
+  expect(attempts).toBe(1)
+  expect(await page.evaluate(() => localStorage.getItem('accessToken'))).toBeNull()
 })

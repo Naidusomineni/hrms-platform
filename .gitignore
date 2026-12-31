@@ -54,6 +54,7 @@ github_*_snippet.txt
 # Backups
 /backups/
 *.sql
+!backend/src/main/resources/db/migration/*.sql
 
 # Docker
 *.pid

@@ -10,7 +10,12 @@ import java.util.Optional;
 
 @Repository
 public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSpecificationExecutor<Employee> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from Employee e where e.id = :id and e.tenantId = :tenant")
+    java.util.Optional<Employee> lockEmployee(@Param("id") Long id, @Param("tenant") String tenant);
+
     Optional<Employee> findByEmail(String email);
+    Optional<Employee> findByEmailIgnoreCase(String email);
     List<Employee> findByTenantId(String tenantId);
     Page<Employee> findByTenantId(String tenantId, Pageable pageable);
     Page<Employee> findByTenantIdAndDepartmentId(String tenantId, Long departmentId, Pageable pageable);
@@ -75,23 +80,23 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
     @Query("SELECT e FROM Employee e WHERE e.manager.id = :managerId")
     List<Employee> findDirectReports(@Param("managerId") Long managerId);
 
-    @Query("SELECT e FROM Employee e WHERE dayofyear(e.dateOfBirth) BETWEEN :startDay AND :endDay")
+    @Query("SELECT e FROM Employee e WHERE (month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) BETWEEN :startDay AND :endDay")
     List<Employee> findUpcomingBirthdaysBetween(@Param("startDay") int startDay, @Param("endDay") int endDay);
 
     @Query("""
         SELECT e FROM Employee e
         WHERE (:tenantId IS NULL OR e.tenantId = :tenantId)
-          AND dayofyear(e.dateOfBirth) BETWEEN :startDay AND :endDay
+          AND (month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) BETWEEN :startDay AND :endDay
         """)
     List<Employee> findUpcomingBirthdaysBetweenForTenant(@Param("tenantId") String tenantId, @Param("startDay") int startDay, @Param("endDay") int endDay);
 
-    @Query("SELECT e FROM Employee e WHERE dayofyear(e.dateOfBirth) >= :startDay OR dayofyear(e.dateOfBirth) <= :endDay")
+    @Query("SELECT e FROM Employee e WHERE (month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) >= :startDay OR (month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) <= :endDay")
     List<Employee> findUpcomingBirthdaysWrap(@Param("startDay") int startDay, @Param("endDay") int endDay);
 
     @Query("""
         SELECT e FROM Employee e
         WHERE (:tenantId IS NULL OR e.tenantId = :tenantId)
-          AND (dayofyear(e.dateOfBirth) >= :startDay OR dayofyear(e.dateOfBirth) <= :endDay)
+          AND ((month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) >= :startDay OR (month(e.dateOfBirth) * 100 + day(e.dateOfBirth)) <= :endDay)
         """)
     List<Employee> findUpcomingBirthdaysWrapForTenant(@Param("tenantId") String tenantId, @Param("startDay") int startDay, @Param("endDay") int endDay);
 

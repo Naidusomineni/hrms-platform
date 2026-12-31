@@ -63,6 +63,37 @@ jobs:
         working-directory: ./backend
         run: mvn package -DskipTests -B
 
+      - name: Validate a clean production database and restart
+        working-directory: ./backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_NAME: hrms_db
+          DB_USERNAME: postgres
+          DB_PASSWORD: testpassword
+          HRMS_TENANT_ID: ci_organization
+          HRMS_TENANT_NAME: CI Organization
+          HRMS_ADMIN_EMAIL: ci@example.invalid
+        run: |
+          export JWT_SECRET=$(openssl rand -base64 48)
+          export BIOMETRIC_API_KEY=$(openssl rand -hex 32)
+          export HRMS_INITIAL_ADMIN_PASSWORD=$(openssl rand -hex 24)
+          for boot in 1 2; do
+            java -jar target/hrms-platform-*.jar --spring.profiles.active=prod --server.address=127.0.0.1 --management.health.mail.enabled=false &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for attempt in {1..90}; do
+              kill -0 "$pid" || exit 1
+              if curl -fsS http://127.0.0.1:8080/api/actuator/health/readiness | grep -q '"UP"'; then break; fi
+              sleep 2
+            done
+            curl -fsS http://127.0.0.1:8080/api/actuator/health/readiness | grep -q '"UP"'
+            kill "$pid"
+            wait "$pid" || test "$?" = 143
+            trap - EXIT
+            unset HRMS_INITIAL_ADMIN_PASSWORD
+          done
+
       - name: Upload Test Report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -77,22 +108,32 @@ jobs:
 
   # ── Frontend CI ───────────────────────────────────────────────────
   frontend-ci:
-    name: Frontend — Node 20 & Vite Build
+    name: Frontend — Node 22 & Vite Build
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         working-directory: ./frontend
         run: npm ci --legacy-peer-deps
+
+      - name: Check TypeScript and lint
+        working-directory: ./frontend
+        run: npm run type-check && npm run lint
+
+      - name: Run browser regressions
+        working-directory: ./frontend
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
 
       - name: Build Production Vite Bundle
         working-directory: ./frontend

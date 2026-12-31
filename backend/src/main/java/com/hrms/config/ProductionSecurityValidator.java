@@ -2,8 +2,6 @@ package com.hrms.config;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -33,12 +31,12 @@ public class ProductionSecurityValidator {
         this.environment = environment;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
+    @jakarta.annotation.PostConstruct
     public void validateSecurityPosture() {
         boolean isProduction = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(p -> p.equalsIgnoreCase("prod") || p.equalsIgnoreCase("production"));
 
-        if (DEFAULT_PUBLIC_JWT_SECRET.equals(jwtSecret)) {
+        if (jwtSecret.isBlank() || DEFAULT_PUBLIC_JWT_SECRET.equals(jwtSecret)) {
             if (isProduction) {
                 log.error("CRITICAL PRODUCTION SECURITY FAILURE: JWT secret matches public fallback key! Refusing to run in production.");
                 throw new IllegalStateException("CRITICAL: Default JWT secret detected in production profile. Set JWT_SECRET environment variable.");
@@ -47,9 +45,9 @@ public class ProductionSecurityValidator {
             }
         }
 
-        if (DEFAULT_PUBLIC_BIOMETRIC_KEY.equals(biometricKey)) {
+        if (biometricKey.isBlank() || DEFAULT_PUBLIC_BIOMETRIC_KEY.equals(biometricKey)) {
             if (isProduction) {
-                log.warn("⚠️ SECURITY WARNING: Biometric terminal webhook uses default API key. Override BIOMETRIC_API_KEY in production.");
+                throw new IllegalStateException("Set BIOMETRIC_API_KEY in production.");
             }
         }
 

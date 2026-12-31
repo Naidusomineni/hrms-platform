@@ -23,16 +23,40 @@ public class AuthController {
 
     private final AuthService authService;
 
+    @org.springframework.beans.factory.annotation.Value("${jwt.refresh-token.expiration}")
+    private long refreshLifetimeMillis;
+
+    @org.springframework.beans.factory.annotation.Value("${security.secure-cookie:false}")
+    private boolean secureCookie;
+
+    private ResponseEntity<ApiResponse<AuthResponse>> sessionResponse(
+            HttpStatus status, String message, AuthResponse auth, HttpServletRequest request) {
+        var response = ResponseEntity.status(status);
+        if (auth.getRefreshToken() != null) {
+            ResponseCookie cookie = ResponseCookie.from("refreshToken", auth.getRefreshToken())
+                    .httpOnly(true).secure(isSecureRequest(request)).sameSite("Lax")
+                    .path("/").maxAge(java.time.Duration.ofMillis(refreshLifetimeMillis)).build();
+            response.header(HttpHeaders.SET_COOKIE, cookie.toString());
+            if ("browser".equals(request.getHeader("X-HRMS-Client"))) {
+                auth.setRefreshToken(null);
+            }
+        }
+        return response.body(ApiResponse.success(message, auth));
+    }
+
     @PostMapping("/register")
     @Operation(summary = "Register new user")
-    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest req) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-            .body(ApiResponse.success("Registration successful. Please verify your email.", authService.register(req)));
+    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest req, HttpServletRequest request) {
+        if (com.hrms.infrastructure.multitenancy.context.TenantContext.isDedicated()) {
+            throw new org.springframework.security.access.AccessDeniedException("Contact your organization administrator");
+        }
+        return sessionResponse(HttpStatus.CREATED, "Registration successful. Please verify your email.",
+                authService.register(req), request);
     }
 
     private boolean isSecureRequest(HttpServletRequest request) {
         if (request == null) return false;
-        return request.isSecure() || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto"));
+        return secureCookie || request.isSecure() || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto"));
     }
 
     @PostMapping("/login")
@@ -40,18 +64,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<AuthResponse>> login(
             @Valid @RequestBody LoginRequest req, HttpServletRequest httpReq) {
         AuthResponse authResponse = authService.login(req, httpReq);
-        boolean isSecure = isSecureRequest(httpReq);
-        ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", authResponse.getRefreshToken())
-                .httpOnly(true)
-                .secure(isSecure)
-                .sameSite("Lax")
-                .path("/")
-                .maxAge(7 * 24 * 3600)
-                .build();
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
-                .body(ApiResponse.success("Login successful", authResponse));
+        return sessionResponse(HttpStatus.OK, "Login successful", authResponse, httpReq);
     }
 
     @PostMapping("/refresh")
@@ -60,6 +73,10 @@ public class AuthController {
             @RequestBody(required = false) RefreshTokenRequest req,
             @CookieValue(name = "refreshToken", required = false) String cookieRefreshToken,
             HttpServletRequest httpReq) {
+        if ((req == null || req.getRefreshToken() == null || req.getRefreshToken().isBlank())
+                && cookieRefreshToken != null && !"browser".equals(httpReq.getHeader("X-HRMS-Client"))) {
+            throw new org.springframework.security.access.AccessDeniedException("Browser session header required");
+        }
         String tokenToRefresh = (req != null && req.getRefreshToken() != null && !req.getRefreshToken().isBlank())
                 ? req.getRefreshToken()
                 : cookieRefreshToken;
@@ -72,18 +89,7 @@ public class AuthController {
         resolvedReq.setRefreshToken(tokenToRefresh);
         AuthResponse authResponse = authService.refreshToken(resolvedReq);
 
-        boolean isSecure = isSecureRequest(httpReq);
-        ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", authResponse.getRefreshToken())
-                .httpOnly(true)
-                .secure(isSecure)
-                .sameSite("Lax")
-                .path("/")
-                .maxAge(7 * 24 * 3600)
-                .build();
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
-                .body(ApiResponse.success("Token refreshed", authResponse));
+        return sessionResponse(HttpStatus.OK, "Token refreshed", authResponse, httpReq);
     }
 
     @PostMapping("/logout")
@@ -101,6 +107,7 @@ public class AuthController {
         }
 
         boolean isSecure = isSecureRequest(httpReq);
+        authService.revokeAccessToken(httpReq.getHeader(HttpHeaders.AUTHORIZATION));
         ResponseCookie deleteCookie = ResponseCookie.from("refreshToken", "")
                 .httpOnly(true)
                 .secure(isSecure)

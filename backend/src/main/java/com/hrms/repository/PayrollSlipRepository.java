@@ -5,6 +5,7 @@ import com.hrms.enums.PayrollStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,15 +16,26 @@ import java.util.Optional;
 
 @Repository
 public interface PayrollSlipRepository extends JpaRepository<PayrollSlip, Long> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from PayrollSlip e where e.id = :id and e.tenantId = :tenant")
+    java.util.Optional<PayrollSlip> lockSlip(@Param("id") Long id, @Param("tenant") String tenant);
 
+
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
     @Query("SELECT ps FROM PayrollSlip ps WHERE ps.employee.id = :empId AND ps.month = :month AND ps.year = :year")
     Optional<PayrollSlip> findByEmployeeIdAndMonthAndYear(@Param("empId") Long empId, @Param("month") int month, @Param("year") int year);
 
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
     @Query("SELECT ps FROM PayrollSlip ps WHERE ps.employee.id = :empId ORDER BY ps.year DESC, ps.month DESC")
     Page<PayrollSlip> findByEmployeeIdOrderByYearDescMonthDesc(@Param("empId") Long empId, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
     @Query("SELECT ps FROM PayrollSlip ps WHERE ps.employee.id = :empId AND ps.status IN (:statuses) ORDER BY ps.year DESC, ps.month DESC")
     Page<PayrollSlip> findByEmployeeIdAndStatusInOrderByYearDescMonthDesc(@Param("empId") Long empId, @Param("statuses") List<PayrollStatus> statuses, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from PayrollSlip s where s.tenantId = :tenant and s.month = :month and s.year = :year order by s.id")
+    List<PayrollSlip> lockPeriod(@Param("tenant") String tenant, @Param("month") int month, @Param("year") int year);
 
     List<PayrollSlip> findByMonthAndYear(int month, int year);
 

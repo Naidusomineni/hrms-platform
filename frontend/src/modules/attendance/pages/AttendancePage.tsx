@@ -275,7 +275,6 @@ const AttendancePage: React.FC = () => {
         const start = defaultPol.shiftStartTime.slice(0, 5)
         const end = defaultPol.shiftEndTime.slice(0, 5)
         setMarkForm(f => ({ ...f, checkInTime: start, checkOutTime: end }))
-        setEditForm(f => ({ ...f, checkInTime: start, checkOutTime: end }))
         setRegForm(f => ({ ...f, checkInTime: start, checkOutTime: end }))
       }
     } catch {

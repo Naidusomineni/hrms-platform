@@ -97,6 +97,8 @@ const PayrollPage: React.FC = () => {
 
   const [markPaidModal, setMarkPaidModal] = useState(false)
   const [markingPaid, setMarkPaid] = useState(false)
+  const [batchIssues, setBatchIssues] = useState<{ employeeNumber: string; reason: string }[]>([])
+  useEffect(() => setBatchIssues([]), [selectedMonth, selectedYear])
   const [paymentRef, setPaymentRef] = useState('')
 
   const [bankExportModal, setBankExportModal] = useState(false)
@@ -108,7 +110,6 @@ const PayrollPage: React.FC = () => {
     bonus: 0,
     overtimeAmount: 0,
     deductionsAdjustment: 0,
-    presentDaysOverride: '',
     hrRemarks: '',
     approveImmediately: false
   })
@@ -218,7 +219,10 @@ const PayrollPage: React.FC = () => {
     try {
       const res = await payrollAPI.processAll(selectedMonth, selectedYear)
       const data = (res.data?.data as any) || {}
-      toast.success(`Draft payroll generated for ${data.processedCount || 0} employees! Ready for HR review.`)
+      setBatchIssues(data.issues || [])
+      const result = (data.processedCount || 0) + ' drafts created'
+      if (data.issues?.length) toast.error(result + ', ' + data.issues.length + ' skipped')
+      else toast.success(result)
       setBatchCalculateModal(false)
       fetchSummary()
       fetchRegister(true)
@@ -255,7 +259,6 @@ const PayrollPage: React.FC = () => {
       bonus: slip.bonus || 0,
       overtimeAmount: slip.overtimeAmount || 0,
       deductionsAdjustment: slip.deductionsAdjustment || 0,
-      presentDaysOverride: slip.presentDays != null ? slip.presentDays : '',
       hrRemarks: slip.hrRemarks || '',
       approveImmediately: false
     })
@@ -268,16 +271,16 @@ const PayrollPage: React.FC = () => {
     const s = selectedSlipForAdjust
 
     // Base salary elements (pre-adjustment)
-    const baseGross = Number(s.basicSalary || 0) + Number(s.hra || 0) + Number(s.specialAllowance || 0)
+    const baseGross = Number(s.basicSalary || 0) + Number(s.hra || 0) + Number(s.specialAllowance || 0) + Number(s.otherAllowances || 0)
     const overtime = Number(adjustmentForm.overtimeAmount) || 0
     const bonus = Number(adjustmentForm.bonus) || 0
     const liveGross = baseGross + overtime + bonus
 
-    const baseDeductions = Number(s.pfDeduction || 0) + Number(s.professionalTax || 0) + Number(s.incomeTax || 0)
+    const baseDeductions = Number(s.pfDeduction || 0) + Number(s.professionalTax || 0) + Number(s.incomeTax || 0) + Number(s.otherDeductions || 0)
     const customDeductions = Number(adjustmentForm.deductionsAdjustment) || 0
     const liveDeductions = baseDeductions + customDeductions
 
-    const liveNet = Math.max(0, liveGross - liveDeductions)
+    const liveNet = liveGross - liveDeductions + Number(s.reimbursements || 0)
 
     return {
       baseGross,
@@ -300,7 +303,6 @@ const PayrollPage: React.FC = () => {
         bonus: Number(adjustmentForm.bonus) || 0,
         overtimeAmount: Number(adjustmentForm.overtimeAmount) || 0,
         deductionsAdjustment: Number(adjustmentForm.deductionsAdjustment) || 0,
-        presentDaysOverride: adjustmentForm.presentDaysOverride !== '' ? Number(adjustmentForm.presentDaysOverride) : null,
         hrRemarks: adjustmentForm.hrRemarks?.trim() || null,
         approveImmediately: !!adjustmentForm.approveImmediately
       }
@@ -354,7 +356,8 @@ const PayrollPage: React.FC = () => {
   const handleMarkBatchPaid = async () => {
     setMarkPaid(true)
     try {
-      const ref = paymentRef.trim() || `DISB-${selectedYear}${String(selectedMonth).padStart(2, '0')}-001`
+      const ref = paymentRef.trim()
+      if (!ref) return toast.error('Enter the bank payment reference')
       const res = await payrollAPI.markPaid(selectedMonth, selectedYear, ref)
       const data = (res.data?.data as any) || {}
       toast.success(`Marked ${data.paidCount || 0} slips as Disbursed (Ref: ${data.paymentReference || ref})`)
@@ -424,6 +427,12 @@ const PayrollPage: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fade-in pb-12">
+      {batchIssues.length > 0 && (
+        <section role="alert" className="max-h-48 overflow-auto rounded-lg bg-amber-50 p-4 text-sm">
+          <strong>Skipped employees for {monthNames[selectedMonth - 1]} {selectedYear}</strong>
+          {batchIssues.map(issue => <p key={issue.employeeNumber}>{issue.employeeNumber} &mdash; {issue.reason}</p>)}
+        </section>
+      )}
       {/* ── Top Header & Tab Navigation ──────────────────────────────── */}
       <div className="flex items-center justify-between flex-wrap gap-4 border-b border-slate-200 pb-4">
         <div>
@@ -725,8 +734,8 @@ const PayrollPage: React.FC = () => {
                     <tr className="bg-slate-50/60 border-b border-slate-200 text-slate-500 text-xs font-bold uppercase tracking-wider">
                       <th className="px-5 py-3.5 text-left">Employee</th>
                       <th className="px-4 py-3.5 text-left">Attendance</th>
-                      <th className="px-4 py-3.5 text-right">Base Gross</th>
-                      <th className="px-4 py-3.5 text-right">Adjustments</th>
+                      <th className="px-4 py-3.5 text-right">Gross pay</th>
+                      <th className="px-4 py-3.5 text-right">Reimbursements</th>
                       <th className="px-4 py-3.5 text-right">Deductions</th>
                       <th className="px-4 py-3.5 text-right">Net Payable</th>
                       <th className="px-4 py-3.5 text-center">Status</th>
@@ -738,7 +747,6 @@ const PayrollPage: React.FC = () => {
                       const bonus = Number(slip.bonus || 0)
                       const overtime = Number(slip.overtimeAmount || 0)
                       const deductionAdj = Number(slip.deductionsAdjustment || 0)
-                      const hasAdjustments = bonus > 0 || overtime > 0 || deductionAdj > 0
 
                       return (
                         <tr key={slip.id} className="hover:bg-slate-50/70 transition-colors">
@@ -761,43 +769,30 @@ const PayrollPage: React.FC = () => {
                           {/* Attendance */}
                           <td className="px-4 py-3.5">
                             <div className="text-xs font-medium text-slate-700">
-                              <span className="font-bold">{slip.presentDays}</span> / {slip.workingDays} days
+                              <span className="font-bold">{slip.payableDays ?? 'N/A'}</span> / {slip.eligibleDays ?? 'N/A'} payable days
                             </div>
-                            {slip.presentDays < slip.workingDays && (
+                            {slip.payableDays != null && slip.eligibleDays != null && slip.payableDays < slip.eligibleDays && (
                               <p className="text-[10px] text-amber-600 font-semibold mt-0.5">
-                                {slip.workingDays - slip.presentDays}d LOP / Unpaid
+                                {slip.eligibleDays - slip.payableDays}d LOP / Unpaid
                               </p>
                             )}
                           </td>
 
-                          {/* Base Gross */}
+                          {/* Gross includes bonuses and overtime */}
                           <td className="px-4 py-3.5 text-right font-medium text-slate-800">
                             ₹{Number(slip.grossSalary || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </td>
-
-                          {/* Adjustments Pill */}
-                          <td className="px-4 py-3.5 text-right">
-                            {hasAdjustments ? (
-                              <div className="inline-flex flex-col items-end gap-0.5">
-                                {(bonus > 0 || overtime > 0) && (
-                                  <span className="text-[11px] font-bold text-emerald-600">
-                                    +₹{Number(bonus + overtime).toLocaleString('en-IN')}
-                                  </span>
-                                )}
-                                {deductionAdj > 0 && (
-                                  <span className="text-[11px] font-bold text-rose-600">
-                                    -₹{Number(deductionAdj).toLocaleString('en-IN')}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-400 font-mono">—</span>
+                            {bonus + overtime > 0 && (
+                              <p className="text-[11px] text-slate-500">Includes &#8377;{(bonus + overtime).toLocaleString('en-IN')} bonus / overtime</p>
                             )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-medium text-emerald-700">
+                            &#8377;{Number(slip.reimbursements || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
 
                           {/* Total Deductions */}
                           <td className="px-4 py-3.5 text-right font-medium text-rose-600">
                             -₹{Number(slip.totalDeductions || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            {deductionAdj > 0 && <p className="text-[11px] text-slate-500">Includes &#8377;{deductionAdj.toLocaleString('en-IN')} adjustment</p>}
                           </td>
 
                           {/* Net Payable */}
@@ -820,8 +815,21 @@ const PayrollPage: React.FC = () => {
                           {/* HR Actions */}
                           <td className="px-5 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              {slip.status === 'DRAFT' ? (
+                              {['DRAFT', 'PROCESSED'].includes(slip.status) ? (
                                 <>
+                                  <Button size="sm" variant="secondary" disabled={savingAdjustment} onClick={async () => {
+                                    setSavingAdjustment(true)
+                                    try {
+                                      await payrollAPI.adjustPayroll(slip.id, { recalculate: true })
+                                      fetchSummary()
+                                      fetchRegister()
+                                      toast.success('Draft recalculated')
+                                    } catch (err) {
+                                      toast.error(err.response?.data?.message || 'Recalculation failed')
+                                    } finally {
+                                      setSavingAdjustment(false)
+                                    }
+                                  }}>Recalculate</Button>
                                   <Button
                                     variant="secondary"
                                     size="sm"
@@ -852,18 +860,7 @@ const PayrollPage: React.FC = () => {
                                     <Download size={12} />
                                     PDF
                                   </Button>
-                                  {slip.status === 'APPROVED' && (
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      onClick={() => openAdjustmentModal(slip)}
-                                      className="flex items-center gap-1 text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-semibold"
-                                      title="Make HR adjustment before disbursement"
-                                    >
-                                      <Edit3 size={12} />
-                                      Adjust
-                                    </Button>
-                                  )}
+
                                 </>
                               )}
                             </div>
@@ -995,7 +992,7 @@ const PayrollPage: React.FC = () => {
                             ₹{Number(slip.netSalary || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
                           <td className="px-5 py-4 text-slate-600 font-medium">
-                            {slip.presentDays} / {slip.workingDays} days
+                            {slip.payableDays ?? 'N/A'} / {slip.eligibleDays ?? 'N/A'} payable days
                           </td>
                           <td className="px-5 py-4">
                             <Badge variant={statusBadgeVariant[slip.status] || 'default'}>
@@ -1040,10 +1037,12 @@ const PayrollPage: React.FC = () => {
                         {[
                           { label: 'Basic Salary', value: individualSlips[0].basicSalary },
                           { label: 'House Rent (HRA)', value: individualSlips[0].hra },
+                          { label: 'Other allowances', value: individualSlips[0].otherAllowances || 0 },
                           { label: 'Special Allowance', value: individualSlips[0].specialAllowance },
                           { label: 'Bonus / Overtime', value: (individualSlips[0].bonus || 0) + (individualSlips[0].overtimeAmount || 0) },
                           { label: 'Provident Fund (PF)', value: individualSlips[0].pfDeduction, neg: true },
-                          { label: 'TDS & Other Taxes', value: (individualSlips[0].incomeTax || 0) + (individualSlips[0].professionalTax || 0) + (individualSlips[0].deductionsAdjustment || 0), neg: true },
+                          { label: 'Reimbursements', value: individualSlips[0].reimbursements || 0 },
+                          { label: 'Taxes and other deductions', value: (individualSlips[0].otherDeductions || 0) + (individualSlips[0].incomeTax || 0) + (individualSlips[0].professionalTax || 0) + (individualSlips[0].deductionsAdjustment || 0), neg: true },
                         ].map(({ label, value, neg }) => (
                           <div key={label} className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-slate-200/80">
                             <p className="text-slate-500 text-xs font-medium">{label}</p>
@@ -1185,21 +1184,7 @@ const PayrollPage: React.FC = () => {
                   <p className="text-[10px] text-slate-500 mt-1">Salary advance installment, laptop damage, policy fines</p>
                 </div>
 
-                <div>
-                  <label className="label text-xs">Present Days Override</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max={selectedSlipForAdjust.workingDays || 31}
-                    placeholder={`Current: ${selectedSlipForAdjust.presentDays}`}
-                    value={adjustmentForm.presentDaysOverride}
-                    onChange={e => setAdjustmentForm(f => ({ ...f, presentDaysOverride: e.target.value }))}
-                    className="input bg-white text-sm"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    Override if biometric device missed attendance (Max: {selectedSlipForAdjust.workingDays} days)
-                  </p>
-                </div>
+                <p className="text-xs">Correct attendance or leave first, then recalculate the draft from the register.</p>
               </div>
             </div>
 
@@ -1245,7 +1230,7 @@ const PayrollPage: React.FC = () => {
               <Button
                 variant="primary"
                 className="flex-1 bg-indigo-600 hover:bg-indigo-700"
-                loading={savingAdjustment}
+                disabled={previewCalculation?.liveNet < 0} loading={savingAdjustment}
                 onClick={handleSaveAdjustment}
               >
                 {adjustmentForm.approveImmediately ? 'Save & Approve Slip' : 'Save Draft Adjustments'}
@@ -1273,7 +1258,7 @@ const PayrollPage: React.FC = () => {
               <Info size={14} className="text-amber-700" /> Slips are created in DRAFT mode
             </p>
             <p className="text-amber-800 leading-normal">
-              Employees will NOT receive notifications yet. You can review the register, adjust bonuses or recoveries, and approve slips when ready.
+              Unresolved dates and existing slips are skipped. Employees receive notifications after approval. You can review the register, adjust bonuses or recoveries, and approve slips when ready.
             </p>
           </div>
 
@@ -1402,11 +1387,11 @@ const PayrollPage: React.FC = () => {
             <input
               type="text"
               placeholder={`e.g. UTR-HDFC-${selectedYear}${String(selectedMonth).padStart(2, '0')}-001`}
-              value={paymentRef}
+              required maxLength={100} value={paymentRef}
               onChange={e => setPaymentRef(e.target.value)}
               className="input bg-white text-xs font-mono"
             />
-            <p className="text-[10px] text-slate-400 mt-1">Optional banking transaction reference or NEFT batch identifier.</p>
+            <p className="text-[10px] text-slate-400 mt-1">Required banking transaction reference or NEFT batch identifier.</p>
           </div>
 
           <div className="flex gap-3 pt-2">
@@ -1436,7 +1421,7 @@ const PayrollPage: React.FC = () => {
       >
         <div className="space-y-4">
           <p className="text-xs text-slate-500">
-            Corporate banking export formatted for standard Indian bulk NEFT / RTGS / CMS processing (HDFC, ICICI, SBI, Axis).
+            Review the approved payments and verify the CSV format with your bank before submission.
           </p>
 
           {/* Disbursement Table Preview */}
@@ -1463,10 +1448,10 @@ const PayrollPage: React.FC = () => {
                         <div className="text-[10px] text-slate-400">{d.employeeNumber}</div>
                       </td>
                       <td className="p-2.5">
-                        <div>{d.bankName || 'HDFC Bank'}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{d.ifscCode || 'HDFC0000123'}</div>
+                        <div>{d.bankName || '-'}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{d.ifscCode || '-'}</div>
                       </td>
-                      <td className="p-2.5 font-mono">{d.bankAccountNumber || '••••••••2390'}</td>
+                      <td className="p-2.5 font-mono">{d.bankAccountNumber || '-'}</td>
                       <td className="p-2.5 text-right font-black text-emerald-600">
                         ₹{Number(d.netSalary || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>

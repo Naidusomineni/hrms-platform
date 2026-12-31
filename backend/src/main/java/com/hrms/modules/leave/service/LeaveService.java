@@ -6,8 +6,6 @@ import com.hrms.entity.*;
 import com.hrms.enums.*;
 import com.hrms.exception.*;
 import com.hrms.repository.*;
-import com.hrms.modules.leave.entity.EmployeeLeaveBalance;
-import com.hrms.modules.leave.repository.EmployeeLeaveBalanceRepository;
 import com.hrms.modules.workflow.service.WorkflowEngineService;
 import com.hrms.service.EmailService;
 
@@ -17,10 +15,8 @@ import org.springframework.data.domain.*;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.math.BigDecimal;
 import java.time.*;
 import java.util.List;
-import java.util.Optional;
 
 @Service @Slf4j @RequiredArgsConstructor @Transactional
 public class LeaveService {
@@ -28,7 +24,7 @@ public class LeaveService {
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
     private final EmailService emailService;
-    private final EmployeeLeaveBalanceRepository balanceRepository;
+    private final LeaveAccounting accounting;
     private final WorkflowEngineService workflowEngineService;
     private final com.hrms.common.audit.AuditService auditService;
     private final com.hrms.modules.notification.service.NotificationService notificationService;
@@ -51,7 +47,7 @@ public class LeaveService {
     }
 
     public LeaveResponse apply(Long empId, LeaveApplicationRequest req) {
-        Employee emp = employeeRepository.findById(empId)
+        Employee emp = employeeRepository.lockEmployee(empId, com.hrms.infrastructure.multitenancy.context.TenantContext.getTenantId())
             .orElseThrow(() -> new ResourceNotFoundException("Employee","id",empId));
 
         if (req.getEndDate().isBefore(req.getStartDate()))
@@ -63,22 +59,7 @@ public class LeaveService {
         if (!overlapping.isEmpty())
             throw new BadRequestException("You already have a leave request overlapping these dates");
 
-        int days = countWorkingDays(req.getStartDate(), req.getEndDate());
-        if (days <= 0) {
-            days = 1;
-        }
-        
-        // Check granular leave balance if present
-        Optional<EmployeeLeaveBalance> balOpt = balanceRepository.findByEmployeeIdAndLeaveTypeAndYear(
-                empId, req.getLeaveType(), req.getStartDate().getYear());
-        if (balOpt.isPresent()) {
-            if (balOpt.get().getBalanceDays().compareTo(BigDecimal.valueOf(days)) < 0) {
-                throw new BadRequestException("Insufficient " + req.getLeaveType() + " leave balance. Available: " 
-                        + balOpt.get().getBalanceDays() + " days");
-            }
-        } else if (emp.getLeaveBalance() < days) {
-            throw new BadRequestException("Insufficient leave balance. Available: " + emp.getLeaveBalance() + " days");
-        }
+        int days = accounting.check(emp, req.getLeaveType(), req.getStartDate(), req.getEndDate());
 
         LeaveRequest leave = LeaveRequest.builder()
             .employee(emp).leaveType(req.getLeaveType())
@@ -88,12 +69,7 @@ public class LeaveService {
 
         leave = leaveRepository.save(leave);
 
-        // Initiate Multi-Tier Workflow
-        try {
-            workflowEngineService.startWorkflow("LEAVE", leave.getId(), emp.getUser());
-        } catch (Exception e) {
-            log.warn("Could not initiate workflow for leave {}: {}", leave.getId(), e.getMessage());
-        }
+        workflowEngineService.startLeaveIfConfigured(leave.getId(), emp.getUser());
 
         // Dispatch in-app notification to Manager
         try {
@@ -121,13 +97,20 @@ public class LeaveService {
     }
 
     public LeaveResponse review(Long leaveId, LeaveActionRequest req) {
-        LeaveRequest leave = leaveRepository.findById(leaveId)
+        LeaveRequest leave = leaveRepository.lockRequest(leaveId, com.hrms.infrastructure.multitenancy.context.TenantContext.getTenantId())
             .orElseThrow(() -> new ResourceNotFoundException("LeaveRequest","id",leaveId));
 
         if (leave.getStatus() != LeaveStatus.PENDING)
             throw new BadRequestException("This leave request has already been reviewed");
 
-        LeaveStatus action = LeaveStatus.valueOf(req.getAction().toUpperCase());
+        if (workflowEngineService.hasOpenLeaveWorkflow(leaveId))
+            throw new BadRequestException("Review this request through the approvals inbox");
+        LeaveStatus action;
+        try {
+            action = LeaveStatus.valueOf(req.getAction().trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Action must be APPROVED or REJECTED");
+        }
         if (action != LeaveStatus.APPROVED && action != LeaveStatus.REJECTED)
             throw new BadRequestException("Action must be APPROVED or REJECTED");
 
@@ -140,31 +123,7 @@ public class LeaveService {
         leave.setReviewedBy(reviewer);
         leave.setReviewedAt(java.time.LocalDateTime.now());
 
-        if (action == LeaveStatus.APPROVED) {
-            Employee emp = leave.getEmployee();
-            int days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : 0;
-            LeaveType type = leave.getLeaveType();
-            if (type == LeaveType.SICK && emp.getSickLeaveBalance() != null) {
-                emp.setSickLeaveBalance(Math.max(0, emp.getSickLeaveBalance() - days));
-            } else if (type == LeaveType.CASUAL && emp.getCasualLeaveBalance() != null) {
-                emp.setCasualLeaveBalance(Math.max(0, emp.getCasualLeaveBalance() - days));
-            } else if (emp.getLeaveBalance() != null) {
-                emp.setLeaveBalance(Math.max(0, emp.getLeaveBalance() - days));
-            }
-            employeeRepository.save(emp);
-
-            int leaveYear = leave.getStartDate() != null ? leave.getStartDate().getYear() : LocalDate.now().getYear();
-            balanceRepository.findByEmployeeIdAndLeaveTypeAndYear(emp.getId(), type, leaveYear)
-                .ifPresent(bal -> {
-                    BigDecimal d = BigDecimal.valueOf(days);
-                    BigDecimal nextUsed = (bal.getUsedDays() != null ? bal.getUsedDays() : BigDecimal.ZERO).add(d);
-                    BigDecimal nextBal = (bal.getBalanceDays() != null ? bal.getBalanceDays() : BigDecimal.ZERO).subtract(d);
-                    bal.setUsedDays(nextUsed);
-                    bal.setBalanceDays(nextBal.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : nextBal);
-                    balanceRepository.save(bal);
-                });
-        }
-
+        if (action == LeaveStatus.APPROVED) accounting.deduct(leave);
         leave = leaveRepository.save(leave);
 
         // Send email notification
@@ -217,7 +176,9 @@ public class LeaveService {
     }
 
     public LeaveResponse cancel(Long leaveId, Long empId) {
-        LeaveRequest leave = leaveRepository.findById(leaveId)
+        // Match approval lock order. Any validation failure rolls both changes back.
+        workflowEngineService.cancelOpenLeaveWorkflow(leaveId);
+        LeaveRequest leave = leaveRepository.lockRequest(leaveId, com.hrms.infrastructure.multitenancy.context.TenantContext.getTenantId())
             .orElseThrow(() -> new ResourceNotFoundException("LeaveRequest","id",leaveId));
         if (!leave.getEmployee().getId().equals(empId))
             throw new BadRequestException("You can only cancel your own leave requests");
@@ -256,17 +217,6 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public Page<LeaveResponse> getPending(Pageable pageable) {
         return leaveRepository.findByStatusOrderByCreatedAtAsc(LeaveStatus.PENDING, pageable).map(this::toResponse);
-    }
-
-    private int countWorkingDays(LocalDate start, LocalDate end) {
-        int count = 0;
-        LocalDate cur = start;
-        while (!cur.isAfter(end)) {
-            DayOfWeek day = cur.getDayOfWeek();
-            if (day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY) count++;
-            cur = cur.plusDays(1);
-        }
-        return count;
     }
 
     private LeaveResponse toResponse(LeaveRequest lr) {

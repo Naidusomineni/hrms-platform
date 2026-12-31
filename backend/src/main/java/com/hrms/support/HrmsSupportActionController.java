@@ -399,22 +399,26 @@ public class HrmsSupportActionController {
 
     private Optional<Employee> resolveEmployee(SupportExecutionContext ctx) {
         if (!isBlank(ctx.getVerifiedCustomerId())) {
-            Optional<Employee> byEmpNo = employeeRepository.findByEmployeeNumber(ctx.getVerifiedCustomerId().trim());
+            String verifiedId = ctx.getVerifiedCustomerId().trim();
+            Optional<Employee> byEmpNo = employeeRepository.findByEmployeeNumber(verifiedId);
             if (byEmpNo.isPresent()) {
                 return byEmpNo;
             }
-            Optional<Employee> bySubEmail = employeeRepository.findByEmail(ctx.getVerifiedCustomerId().trim().toLowerCase(Locale.ROOT));
+            Optional<Employee> bySubEmail = employeeRepository.findByEmailIgnoreCase(verifiedId)
+                    .or(() -> employeeRepository.findByEmail(verifiedId.toLowerCase(Locale.ROOT)));
             if (bySubEmail.isPresent()) {
                 return bySubEmail;
             }
         }
         if (!isBlank(ctx.getCustomerEmail())) {
-            String email = ctx.getCustomerEmail().trim().toLowerCase(Locale.ROOT);
-            Optional<Employee> byEmail = employeeRepository.findByEmail(email);
+            String rawEmail = ctx.getCustomerEmail().trim();
+            Optional<Employee> byEmail = employeeRepository.findByEmailIgnoreCase(rawEmail)
+                    .or(() -> employeeRepository.findByEmail(rawEmail.toLowerCase(Locale.ROOT)));
             if (byEmail.isPresent()) {
                 return byEmail;
             }
-            Optional<User> user = userRepository.findByEmail(email);
+            Optional<User> user = userRepository.findByEmailIgnoreCase(rawEmail)
+                    .or(() -> userRepository.findByEmail(rawEmail.toLowerCase(Locale.ROOT)));
             if (user.isPresent()) {
                 return employeeRepository.findByUserId(user.get().getId());
             }

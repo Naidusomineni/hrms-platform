@@ -77,6 +77,9 @@ public class DataInitializer implements CommandLineRunner {
     private final CompanyAnnouncementRepository companyAnnouncementRepository;
     private final HrPolicyArticleRepository hrPolicyArticleRepository;
 
+    @org.springframework.beans.factory.annotation.Value("${hrms.demo.organization:Northstar Labs (Demo)}")
+    private String demoOrganization;
+
     @Override
     @Transactional
     public void run(String... args) {
@@ -85,8 +88,8 @@ public class DataInitializer implements CommandLineRunner {
             tenantRepository.save(Tenant.builder()
                 .id("eoxys")
                 .code("EOXYS")
-                .name("Eoxys Systems India Pvt Ltd")
-                .domain("https://www.eoxys.com")
+                .name(demoOrganization)
+                .domain("https://northstar.example.invalid")
                 .status("ACTIVE")
                 .subscriptionTier("ENTERPRISE")
                 .primaryColor("#059669")

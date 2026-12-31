@@ -3,9 +3,9 @@ import { useForm } from 'react-hook-form';
 import { useAppSelector } from '../../../store/hooks';
 import { leaveAPI } from '../../../api/leaveAPI';
 import { employeeAPI } from '../../../api/employeeAPI';
-import { Button, Badge, Card, Modal, Spinner, EmptyState, Pagination } from '../../../components/common';
+import { Button, Badge, Card, Modal, Spinner, LoadError, EmptyState, Pagination } from '../../../components/common';
 import { Plus, Calendar, CheckCircle, XCircle } from 'lucide-react';
-import { format, differenceInBusinessDays, parseISO } from 'date-fns';
+import { addDays, format, differenceInBusinessDays, parseISO } from 'date-fns';
 import toast from 'react-hot-toast';
 import { clsx } from 'clsx';
 import { LeaveRequest, LeaveBalance, LeaveType, LeaveStatus, Employee } from '../../../types';
@@ -58,6 +58,7 @@ const LeavePage: React.FC = () => {
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'pending' | 'history'>(isAdminHR ? 'pending' : 'history');
   const [pagination, setPagination] = useState({ page: 0, size: 10, totalElements: 0, totalPages: 0 });
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [applyModal, setApplyModal] = useState<boolean>(false);
   const [reviewModal, setReviewModal] = useState<ReviewModalState | null>(null);
@@ -69,18 +70,20 @@ const LeavePage: React.FC = () => {
     }
   }, [isAdminHR, user]);
 
-  const { register, handleSubmit, reset, watch, formState: { isSubmitting } } = useForm<ApplyFormData>();
-  const { register: regReview, handleSubmit: handleReview, reset: resetReview, formState: { isSubmitting: reviewSubmitting } } = useForm<ReviewFormData>();
+  const { register, handleSubmit, reset, watch, setError, formState: { isSubmitting, errors } } = useForm<ApplyFormData>();
+  const { register: regReview, handleSubmit: handleReview, reset: resetReview, setError: setReviewError, formState: { isSubmitting: reviewSubmitting, errors: reviewErrors } } = useForm<ReviewFormData>();
 
   const startDate = watch('startDate');
   const endDate = watch('endDate');
 
   const fetchPending = (page = 0) => {
+    setFailed(false);
     setLoading(true);
     leaveAPI.getPending({ page, size: 10 })
       .then(r => {
         const content = r.data?.data?.content;
-        setPendingLeaves(Array.isArray(content) ? content : []);
+        if (!Array.isArray(content)) throw new Error('Invalid leave records');
+        setPendingLeaves(content);
         setPagination({
           page: r.data?.data?.number || 0,
           size: 10,
@@ -89,6 +92,7 @@ const LeavePage: React.FC = () => {
         });
       })
       .catch(() => {
+        setFailed(true);
         setPendingLeaves([]);
       })
       .finally(() => setLoading(false));
@@ -96,11 +100,13 @@ const LeavePage: React.FC = () => {
 
   const fetchForEmp = (empId: string | number, page = 0) => {
     if (!empId) return;
+    setFailed(false);
     setLoading(true);
     leaveAPI.getForEmp(empId, { page, size: 10 })
       .then(r => {
         const content = r.data?.data?.content;
-        setLeaves(Array.isArray(content) ? content : []);
+        if (!Array.isArray(content)) throw new Error('Invalid leave records');
+        setLeaves(content);
         setPagination({
           page: r.data?.data?.number || 0,
           size: 10,
@@ -109,6 +115,7 @@ const LeavePage: React.FC = () => {
         });
       })
       .catch(() => {
+        setFailed(true);
         setLeaves([]);
       })
       .finally(() => setLoading(false));
@@ -116,7 +123,6 @@ const LeavePage: React.FC = () => {
 
   useEffect(() => {
     if (isAdminHR) {
-      fetchPending();
       employeeAPI.getAll({ size: 200 })
         .then(r => {
           const content = r.data?.data?.content;
@@ -157,7 +163,7 @@ const LeavePage: React.FC = () => {
         leaveType: data.leaveType,
         startDate: data.startDate,
         endDate: data.endDate,
-        reason: data.reason,
+        reason: data.reason.trim(),
       });
       toast.success('Leave application submitted');
       setApplyModal(false);
@@ -166,7 +172,7 @@ const LeavePage: React.FC = () => {
       else if (selectedEmpId) fetchForEmp(selectedEmpId);
     } catch (err: unknown) {
       const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      toast.error(errorMsg || 'Failed to apply');
+      setError('root', { message: errorMsg || 'Leave could not be submitted. Please try again.' });
     }
   };
 
@@ -183,14 +189,14 @@ const LeavePage: React.FC = () => {
       fetchPending();
     } catch (err: unknown) {
       const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      toast.error(errorMsg || 'Failed to review');
+      setReviewError('root', { message: errorMsg || 'Review could not be saved. Please try again.' });
     }
   };
 
   let businessDays: number | null = null;
   if (startDate && endDate) {
     try {
-      businessDays = Math.max(0, differenceInBusinessDays(parseISO(endDate), parseISO(startDate)) + 1);
+      businessDays = Math.max(0, differenceInBusinessDays(addDays(parseISO(endDate), 1), parseISO(startDate)));
     } catch {
       businessDays = null;
     }
@@ -202,12 +208,12 @@ const LeavePage: React.FC = () => {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
-          <h2 className="text-2xl font-black text-slate-900">Leave Management & Accruals</h2>
-          <p className="text-slate-400 text-sm mt-0.5">Multi-type leave balances, automated accruals, and multi-tier approval tracking</p>
+          <h2 className="text-2xl font-black text-slate-900">{isAdminHR ? 'Leave requests' : 'My leave'}</h2>
+          <p className="text-slate-400 text-sm mt-0.5">{isAdminHR ? 'Review requests or select an employee to see their history.' : 'Check balances and track your requests.'}</p>
         </div>
-        <Button variant="primary" onClick={() => setApplyModal(true)}><Plus size={16}/>Apply Leave</Button>
+        <Button variant="primary" onClick={() => { reset(); setApplyModal(true); }}><Plus size={16}/>Apply Leave</Button>
       </div>
 
       {/* Multi-Type Leave Balance Meters */}
@@ -282,17 +288,38 @@ const LeavePage: React.FC = () => {
       <Card className="overflow-hidden">
         {loading ? (
           <div className="py-16"><Spinner size="lg" /></div>
-        ) : displayLeaves.length === 0 ? (
+        ) : failed ? <LoadError subject="leave requests" onRetry={() => activeTab === 'pending' ? fetchPending() : fetchForEmp(selectedEmpId)} />
+          : activeTab === 'history' && !selectedEmpId ? <p className="p-6 text-center">Select an employee to view leave requests.</p>
+          : displayLeaves.length === 0 ? (
           <div className="py-12">
             <EmptyState
               icon={Calendar}
               title={activeTab === 'pending' ? 'No pending leaves' : 'No leave records'}
-              description={isAdminHR ? 'Apply for leave or select an employee' : 'Apply for leave to create your first record'}
+              description={activeTab === 'pending' ? 'There are no requests awaiting your review.' : 'There are no leave requests for this employee.'}
             />
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ul className="divide-y divide-slate-100 md:hidden">
+              {displayLeaves.map(lr => (
+                <li key={lr.id} className="space-y-2 p-4 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>{isAdminHR ? lr.employeeName : lr.leaveType.replace('_', ' ')}</strong>
+                    <Badge variant={statusBadge[lr.status] || 'default'}>{lr.status}</Badge>
+                  </div>
+                  <p>{isAdminHR && lr.leaveType.replace('_', ' ') + ' · '}{lr.numberOfDays} {lr.numberOfDays === 1 ? 'day' : 'days'}</p>
+                  <p>{format(parseISO(lr.startDate), 'MMM d, yyyy')}{lr.endDate !== lr.startDate && ' – ' + format(parseISO(lr.endDate), 'MMM d, yyyy')}</p>
+                  <p className="break-words text-slate-500">{lr.reason}</p>
+                  {isAdminHR && activeTab === 'pending' && lr.status === 'PENDING' && (
+                    <div className="flex gap-2">
+                      <Button variant="success" onClick={() => setReviewModal({ leave: lr, action: 'APPROVED' })}>Approve</Button>
+                      <Button variant="secondary" onClick={() => setReviewModal({ leave: lr, action: 'REJECTED' })}>Reject</Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100">
@@ -317,7 +344,7 @@ const LeavePage: React.FC = () => {
                       </td>
                       <td className="px-5 py-4">
                         <span className="font-bold text-slate-800">{lr.numberOfDays}</span>
-                        <span className="text-xs text-slate-400 ml-1">days</span>
+                        <span className="text-xs text-slate-400 ml-1">{lr.numberOfDays === 1 ? 'day' : 'days'}</span>
                       </td>
                       <td className="px-5 py-4 max-w-xs">
                         <p className="text-xs text-slate-500 line-clamp-2">{lr.reason}</p>
@@ -390,10 +417,13 @@ const LeavePage: React.FC = () => {
         }
       >
         <form id="leave-form" onSubmit={handleSubmit(onApply)} className="space-y-4">
+          {Object.keys(errors).length > 0 && <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
+            {Object.entries(errors).map(([key, error]) => <p key={key}>{error.message}</p>)}
+          </div>}
           {isAdminHR && (
             <div>
-              <label className="label">Employee *</label>
-              <select {...register('employeeId', { required: isAdminHR })} className="input bg-white">
+              <label className="label" htmlFor="leave-employee">Employee *</label>
+              <select id="leave-employee" {...register('employeeId', { required: 'Choose an employee.' })} className="input bg-white">
                 <option value="">Select employee</option>
                 {employees.map(e => (
                   <option key={e.id} value={e.id}>
@@ -405,7 +435,7 @@ const LeavePage: React.FC = () => {
           )}
           <div>
             <label className="label">Leave Type *</label>
-            <select {...register('leaveType', { required: true })} className="input bg-white">
+            <select aria-label="Leave type" {...register('leaveType', { required: 'Choose a leave type.' })} className="input bg-white">
               <option value="">Select type</option>
               {(
                 ['ANNUAL', 'SICK', 'CASUAL', 'MATERNITY', 'PATERNITY', 'COMPENSATORY', 'UNPAID', 'EMERGENCY', 'BEREAVEMENT'] as LeaveType[]
@@ -416,25 +446,25 @@ const LeavePage: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label">Start Date *</label>
-              <input type="date" {...register('startDate', { required: true })} className="input" />
+              <input aria-label="Start date" type="date" {...register('startDate', { required: 'Select a start date.' })} className="input" />
             </div>
             <div>
               <label className="label">End Date *</label>
-              <input type="date" {...register('endDate', { required: true })} className="input" />
+              <input aria-label="End date" type="date" {...register('endDate', { required: 'Select an end date.', validate: v => !startDate || v >= startDate || 'End date must be on or after the start date.' })} className="input" />
             </div>
           </div>
           {businessDays != null && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-sm text-blue-700">
-              <strong>Estimated working days:</strong> {businessDays} day{businessDays !== 1 ? 's' : ''}
+              <strong>Weekdays before roster adjustments:</strong> {businessDays} day{businessDays !== 1 ? 's' : ''}
             </div>
           )}
           <div>
             <label className="label">Reason *</label>
             <textarea
-              {...register('reason', { required: true })}
+              aria-label="Reason" {...register('reason', { validate: v => !!v?.trim() || 'Enter a reason.' })}
               rows={3}
               placeholder="Briefly describe the reason…"
               className="input resize-none"
@@ -493,10 +523,14 @@ const LeavePage: React.FC = () => {
                 <strong>Reason:</strong> {reviewModal.leave.reason}
               </p>
             </div>
+            {(reviewErrors.root || reviewErrors.comments) && <p role="alert" className="text-sm text-rose-700">
+              {reviewErrors.root?.message || reviewErrors.comments?.message}
+            </p>}
             <div>
               <label className="label">Comments {reviewModal.action === 'REJECTED' ? '*' : '(optional)'}</label>
               <textarea
-                {...regReview('comments', reviewModal.action === 'REJECTED' ? { required: 'Reason required for rejection' } : {})}
+                aria-label="Comments"
+                {...regReview('comments', { validate: value => reviewModal.action !== 'REJECTED' || !!value?.trim() || 'Enter a reason for rejection.' })}
                 rows={3}
                 placeholder="Add comments or notes…"
                 className="input resize-none"

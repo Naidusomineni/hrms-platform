@@ -59,13 +59,7 @@ const LoginPage = () => {
         }
       }
 
-      const role = result.payload?.role
-      const home = role === 'ROLE_EMPLOYEE' ? '/profile' : '/dashboard'
-      if (role === 'ROLE_IT_ADMIN') {
-        navigate('/employees', { replace: true })
-        return
-      }
-      navigate(from === '/login' || from === '/register' ? home : from, { replace: true })
+      navigate(from === '/login' || from === '/register' ? '/dashboard' : from, { replace: true })
     }
   }
 

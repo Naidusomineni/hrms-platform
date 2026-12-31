@@ -68,8 +68,6 @@ const App: React.FC = () => {
 
   const homeRoute = user?.mustChangePassword
     ? '/first-login-change-password'
-    : user?.role === 'ROLE_EMPLOYEE'
-    ? '/profile'
     : '/dashboard';
 
   return (

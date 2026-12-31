@@ -52,22 +52,37 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   helperText?: string
 }
 
-export const Input = React.forwardRef<HTMLInputElement, InputProps>(({ label, error, required, helperText, className, ...props }, ref) => (
+export const LoadError = ({ subject, onRetry }: { subject: string; onRetry: () => void }) => (
+  <div role="alert" className="flex flex-wrap items-center justify-center gap-3 p-5 text-sm text-rose-700 dark:text-rose-300">
+    <AlertCircle size={17} /> Could not load {subject}.
+    <button type="button" className="rounded-lg border border-current px-3 py-2 font-semibold" onClick={onRetry}>Try again</button>
+  </div>
+)
+
+export const Input = React.forwardRef<HTMLInputElement, InputProps>(({ label, error, required, helperText, className, ...props }, ref) => {
+  const generatedId = React.useId()
+  const id = props.id || generatedId
+  return (
   <div className="w-full">
     {label && (
-      <label className="label">
+      <label htmlFor={id} className="label">
         {label} {required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
     )}
     <input
       ref={ref}
+      id={id}
+      aria-required={required || undefined}
+      aria-invalid={!!error}
+      aria-describedby={error ? id + '-error' : undefined}
       className={clsx('input', error && 'input-error', className)}
       {...props}
     />
-    {error && <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
+    {error && <p id={id + '-error'} className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
     {helperText && !error && <p className="mt-1.5 text-xs text-slate-500">{helperText}</p>}
   </div>
-))
+  )
+})
 Input.displayName = 'Input'
 
 // ── Select ──────────────────────────────────────────────────────
@@ -77,17 +92,25 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   required?: boolean
 }
 
-export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ label, error, required, children, className, ...props }, ref) => (
+export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ label, error, required, children, className, ...props }, ref) => {
+  const generatedId = React.useId()
+  const id = props.id || generatedId
+  return (
   <div className="w-full">
-    {label && <label className="label">{label} {required && <span className="text-red-500">*</span>}</label>}
+    {label && <label htmlFor={id} className="label">{label} {required && <span className="text-red-500">*</span>}</label>}
     <select
       ref={ref}
+      id={id}
+      aria-required={required || undefined}
+      aria-invalid={!!error}
+      aria-describedby={error ? id + '-error' : undefined}
       className={clsx('input bg-white', error && 'input-error', className)}
       {...props}
     >{children}</select>
-    {error && <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
+    {error && <p id={id + '-error'} className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
   </div>
-))
+  )
+})
 Select.displayName = 'Select'
 
 // ── Textarea ────────────────────────────────────────────────────
@@ -97,17 +120,25 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
   required?: boolean
 }
 
-export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(({ label, error, required, rows=3, className, ...props }, ref) => (
+export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(({ label, error, required, rows=3, className, ...props }, ref) => {
+  const generatedId = React.useId()
+  const id = props.id || generatedId
+  return (
   <div className="w-full">
-    {label && <label className="label">{label} {required && <span className="text-red-500">*</span>}</label>}
+    {label && <label htmlFor={id} className="label">{label} {required && <span className="text-red-500">*</span>}</label>}
     <textarea
-      ref={ref} rows={rows}
+      ref={ref}
+      id={id}
+      aria-required={required || undefined}
+      aria-invalid={!!error}
+      aria-describedby={error ? id + '-error' : undefined} rows={rows}
       className={clsx('input resize-none', error && 'input-error', className)}
       {...props}
     />
-    {error && <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
+    {error && <p id={id + '-error'} className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12}/>{error}</p>}
   </div>
-))
+  )
+})
 Textarea.displayName = 'Textarea'
 
 // ── Badge ───────────────────────────────────────────────────────
@@ -254,22 +285,30 @@ export interface ModalProps {
 }
 
 export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, size='md', footer }) => {
+  const panel = React.useRef<HTMLDialogElement>(null)
+  React.useEffect(() => {
+    const dialog = panel.current
+    if (!dialog || !isOpen) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [isOpen])
   if (!isOpen) return null
   const sizes = { sm:'max-w-md', md:'max-w-lg', lg:'max-w-2xl', xl:'max-w-4xl', full:'max-w-6xl' }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className={clsx('relative bg-white rounded-2xl shadow-2xl w-full animate-slide-up', sizes[size])}>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+    <dialog ref={panel} aria-label={title} onCancel={event => { event.preventDefault(); onClose() }}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}
+      className={clsx('m-auto w-[calc(100%-1.5rem)] rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/60', sizes[size])}>
+      <div className="flex max-h-[90dvh] flex-col">
+        <div className="flex shrink-0 items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-100">
           <h3 className="text-lg font-bold text-slate-900">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors">
+          <button aria-label="Close dialog" type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors">
             <X size={18} />
           </button>
         </div>
-        <div className="px-6 py-4 max-h-[75vh] overflow-y-auto">{children}</div>
-        {footer && <div className="px-6 py-4 border-t border-slate-100 flex gap-3 justify-end">{footer}</div>}
+        <div className="px-4 sm:px-6 py-4 min-h-0 overflow-y-auto">{children}</div>
+        {footer && <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-100 flex flex-wrap gap-2 justify-end">{footer}</div>}
       </div>
-    </div>
+    </dialog>
   )
 }
 

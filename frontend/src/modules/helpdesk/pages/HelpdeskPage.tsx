@@ -389,7 +389,7 @@ const HelpdeskPage: React.FC = () => {
             </div>
 
             {/* Category Dropdown and Search */}
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <select
                 value={filterCategory}
                 onChange={e => setFilterCategory(e.target.value)}

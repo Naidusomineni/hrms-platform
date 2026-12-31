@@ -3,7 +3,7 @@ import { useAppSelector } from '../../../store/hooks'
 import { attendanceAPI } from '../../../api/attendanceAPI'
 import { employeeAPI } from '../../../api/employeeAPI'
 import { policyAPI } from '../../../api/policyAPI'
-import { Button, Badge, Card, CardHeader, CardBody, Modal, Spinner, EmptyState } from '../../../components/common'
+import { Button, Badge, Card, CardHeader, CardBody, Modal, Spinner, LoadError, EmptyState } from '../../../components/common'
 import {
   Plus, Calendar, CheckCircle, XCircle, ChevronLeft, ChevronRight,
   Clock, MapPin, Building, Navigation, Globe, Sliders, Coffee, Play,
@@ -76,6 +76,9 @@ const AttendancePage: React.FC = () => {
   // ==========================================
   const [registerDate, setRegisterDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'))
   const [registerList, setRegisterList] = useState<AttendanceRecord[]>([])
+  const [registerFailed, setRegisterFailed] = useState(false)
+  const [calendarFailed, setCalendarFailed] = useState(false)
+  const [todayFailed, setTodayFailed] = useState(false)
   const [registerLoading, setRegisterLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [deptFilter, setDeptFilter] = useState('ALL')
@@ -283,24 +286,28 @@ const AttendancePage: React.FC = () => {
   }
 
   const fetchDailyRegister = async (date: string) => {
+    setRegisterFailed(false)
     setRegisterLoading(true)
     try {
       const res = await attendanceAPI.getByDate(date)
       setRegisterList(res.data?.data || [])
     } catch {
-      toast.error('Failed to load daily attendance register')
+      setRegisterFailed(true)
+      setRegisterList([])
     } finally {
       setRegisterLoading(false)
     }
   }
 
   const fetchMonthlyAttendance = async (empId: number | string, year: number, month: number) => {
+    setCalendarFailed(false)
     setCalendarLoading(true)
     try {
       const res = await attendanceAPI.getMonthly(empId, year, month)
       setMonthlyData(res.data?.data || [])
     } catch {
-      // ignore
+      setMonthlyData([])
+      setCalendarFailed(true)
     } finally {
       setCalendarLoading(false)
     }
@@ -311,8 +318,9 @@ const AttendancePage: React.FC = () => {
     try {
       const res = await attendanceAPI.getTodayStatus(targetEmployeeId)
       setTodayStatus(res.data?.data)
+      setTodayFailed(false)
     } catch {
-      // ignore
+      setTodayFailed(true)
     }
   }
 
@@ -820,7 +828,7 @@ const AttendancePage: React.FC = () => {
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Main Role-Based Tabs */}
-          <div className="flex bg-slate-100 p-1 rounded-xl">
+          <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl">
             {isManager && (
               <button
                 onClick={() => setActiveTab('daily_register')}
@@ -893,8 +901,9 @@ const AttendancePage: React.FC = () => {
           {/* DATE SELECTOR & KPI SUMMARY CARDS */}
           <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  aria-label="Previous day"
                   variant="secondary"
                   size="sm"
                   onClick={() => setRegisterDate(format(subDays(new Date(registerDate), 1), 'yyyy-MM-dd'))}
@@ -906,18 +915,19 @@ const AttendancePage: React.FC = () => {
                   <Calendar size={15} className="text-primary-600" />
                   <input
                     type="date"
-                    value={registerDate}
+                    aria-label="Register date" value={registerDate}
                     onChange={e => setRegisterDate(e.target.value)}
                     className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
                   />
-                  <span className="text-slate-300">|</span>
-                  <span className="text-xs text-slate-500 font-semibold">
+                  <span className="hidden lg:inline text-slate-300">|</span>
+                  <span className="hidden lg:inline text-xs text-slate-500 font-semibold">
                     {format(new Date(registerDate), 'EEEE, dd MMMM yyyy')}
                   </span>
                 </div>
                 <Button
                   variant="secondary"
                   size="sm"
+                  aria-label="Next day"
                   onClick={() => setRegisterDate(format(addDays(new Date(registerDate), 1), 'yyyy-MM-dd'))}
                   className="p-2"
                 >
@@ -1040,7 +1050,7 @@ const AttendancePage: React.FC = () => {
 
             {registerLoading ? (
               <div className="py-16 text-center"><Spinner size="lg" /></div>
-            ) : filteredRegisterRows.length === 0 ? (
+            ) : registerFailed ? <LoadError subject="attendance" onRetry={() => fetchDailyRegister(registerDate)} /> : filteredRegisterRows.length === 0 ? (
               <div className="py-12">
                 <EmptyState
                   icon={Users}
@@ -1405,7 +1415,7 @@ const AttendancePage: React.FC = () => {
 
               {/* Column 3: Action Controls (Span 3) */}
               <div className="lg:col-span-3 flex flex-col justify-center gap-2.5">
-                {!isClockedIn ? (
+                {todayFailed ? <LoadError subject="today’s attendance" onRetry={fetchTodayStatus} /> : !isClockedIn ? (
                   <button
                     disabled={punching || gpsLoading}
                     onClick={() => executePunch('CHECK_IN')}
@@ -1508,8 +1518,8 @@ const AttendancePage: React.FC = () => {
             <CardBody>
               {calendarLoading ? (
                 <div className="py-12"><Spinner /></div>
-              ) : (
-                <div className="grid grid-cols-7 gap-2">
+              ) : calendarFailed ? <LoadError subject="monthly attendance" onRetry={() => fetchMonthlyAttendance(selectedEmpId || user?.employeeId, viewMonth.getFullYear(), viewMonth.getMonth() + 1)} /> : (
+                <div className="grid grid-cols-7 gap-1 sm:gap-2">
                   {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
                     <div key={d} className="text-center font-bold text-xs text-slate-400 py-2">
                       {d}

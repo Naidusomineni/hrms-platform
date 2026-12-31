@@ -40,11 +40,6 @@ export const loginUser = createAsyncThunk<AuthResponse, LoginCredentials, { reje
           tenantId: data.tenantId || 'default',
         })
       );
-      const formattedName = (data.fullName || '').replace(
-        /\b\w+/g,
-        s => s.charAt(0).toUpperCase() + s.substring(1).toLowerCase()
-      );
-      toast.success(`Welcome, ${formattedName || 'User'}`);
       return data;
     } catch (err: unknown) {
       const errorMsg =

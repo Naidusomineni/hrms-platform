@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppSelector } from '../../../store/hooks';
 import { employeeAPI } from '../../../api/employeeAPI';
@@ -7,7 +7,7 @@ import {
   Badge,
   Spinner,
   Pagination,
-  EmptyState,
+  EmptyState, LoadError,
   ConfirmDialog,
   SearchInput,
   Card,
@@ -46,9 +46,12 @@ const EmployeeListPage: React.FC = () => {
   const { user } = useAppSelector(s => s.auth);
   const isAdminHR = ['ROLE_ADMIN', 'ROLE_HR', 'ROLE_SUPER_ADMIN'].includes(user?.role || '');
 
+  const canRemove = user?.role === 'ROLE_ADMIN';
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [pagination, setPagination] = useState({ page: 0, size: 10, totalElements: 0, totalPages: 0 });
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const requestId = useRef(0);
   const [search, setSearch] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
@@ -139,6 +142,8 @@ const EmployeeListPage: React.FC = () => {
 
   const fetchEmployees = useCallback(
     async (page = 0, q = search) => {
+      const request = ++requestId.current;
+      setFailed(false);
       setLoading(true);
       try {
         const params: Record<string, unknown> = { page, size: 10, sortBy: 'createdAt', sortDir: 'desc' };
@@ -147,7 +152,9 @@ const EmployeeListPage: React.FC = () => {
         const res = await employeeAPI.getAll(params);
         const data = res.data?.data;
         const content = data?.content;
-        setEmployees(Array.isArray(content) ? (content as unknown as Employee[]) : []);
+        if (request !== requestId.current) return;
+        if (!Array.isArray(content)) throw new Error('Invalid directory response');
+        setEmployees(content as unknown as Employee[]);
         setPagination({
           page: data?.number || 0,
           size: data?.size || 10,
@@ -155,23 +162,21 @@ const EmployeeListPage: React.FC = () => {
           totalPages: data?.totalPages || 0,
         });
       } catch {
-        toast.error('Failed to load employees');
+        if (request !== requestId.current) return;
+        setFailed(true);
         setEmployees([]);
       } finally {
-        setLoading(false);
+        if (request === requestId.current) setLoading(false);
       }
     },
     [search, statusFilter]
   );
 
   useEffect(() => {
-    const timer = setTimeout(() => fetchEmployees(0, search), 400);
-    return () => clearTimeout(timer);
+    setLoading(true);
+    const timer = setTimeout(() => fetchEmployees(0), search ? 300 : 0);
+    return () => { clearTimeout(timer); requestId.current++; };
   }, [search, fetchEmployees]);
-
-  useEffect(() => {
-    fetchEmployees(0);
-  }, [statusFilter, fetchEmployees]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -199,11 +204,11 @@ const EmployeeListPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-black text-slate-900">Employees</h2>
-          <p className="text-slate-400 text-sm mt-0.5">{pagination.totalElements} total employees</p>
+          <p className="text-slate-400 text-sm mt-0.5">{loading ? 'Loading directory…' : failed ? 'Directory unavailable' : pagination.totalElements + (search || statusFilter ? ' matching employees' : ' total employees')}</p>
         </div>
         {isAdminHR && (
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => fetchEmployees(pagination.page)}>
+          <div className="flex flex-wrap gap-2">
+            <Button aria-label="Refresh directory" variant="secondary" onClick={() => fetchEmployees(pagination.page)}>
               <RefreshCw size={15} />
             </Button>
             <Button
@@ -253,13 +258,13 @@ const EmployeeListPage: React.FC = () => {
           <div className="py-16">
             <Spinner size="lg" />
           </div>
-        ) : safeEmployees.length === 0 ? (
+        ) : failed ? <LoadError subject="employees" onRetry={() => fetchEmployees(0)} /> : safeEmployees.length === 0 ? (
           <EmptyState
             icon={Users}
             title="No employees found"
-            description={search ? `No results for "${search}"` : 'Add your first employee to get started'}
+            description={search || statusFilter ? 'Try a different name or status.' : isAdminHR ? 'Add your first employee to get started' : 'No employees are available to view.'}
             action={
-              isAdminHR ? (
+              search || statusFilter ? <Button onClick={() => {setSearch(''); setStatusFilter('')}}>Clear filters</Button> : isAdminHR ? (
                 <Button variant="primary" onClick={() => navigate('/employees/new')}>
                   <Plus size={16} />
                   Add Employee
@@ -269,7 +274,30 @@ const EmployeeListPage: React.FC = () => {
           />
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ul className="divide-y divide-slate-100 lg:hidden">
+              {safeEmployees.map(emp => (
+                <li key={emp.id} className="p-4 space-y-2">
+                  <button type="button" className="flex w-full items-center justify-between gap-2 text-left"
+                    onClick={() => navigate('/employees/' + emp.id)}>
+                    <span className="min-w-0 break-words">
+                      <strong className="block text-slate-900 dark:text-white">{emp.fullName}</strong>
+                      <span className="text-xs text-slate-500">{emp.employeeNumber} · {emp.designation}</span>
+                    </span>
+                    <Eye size={18} className="shrink-0 text-primary-600" />
+                  </button>
+                  <p className="break-all text-sm text-slate-600 dark:text-slate-300">{emp.email}</p>
+                  <div className="flex flex-wrap gap-2 items-center text-xs">
+                    <Badge variant={statusBadge[emp.employmentStatus] || 'default'}>{emp.employmentStatus?.replace(/_/g, ' ')}</Badge>
+                    <span className="text-slate-500">{emp.departmentName || 'Unassigned'}</span>
+                    {isAdminHR && <button className="ml-auto px-3 py-2 font-semibold text-primary-700"
+                      aria-label={'Edit ' + emp.fullName} onClick={() => navigate('/employees/' + emp.id + '/edit')}>Edit</button>}
+                    {canRemove && <button type="button" className="min-h-11 rounded-lg px-3 font-semibold text-rose-700"
+                      aria-label={'Remove ' + emp.fullName} onClick={() => setDeleteTarget(emp)}>Remove</button>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100">
@@ -317,7 +345,7 @@ const EmployeeListPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-slate-600">{emp.designation || '—'}</td>
                       <td className="px-4 py-3">
-                        <Badge variant="info">{emp.shiftType || 'MORNING'}</Badge>
+                        <Badge variant="info">{emp.shiftType || 'Unassigned'}</Badge>
                       </td>
                       <td className="px-4 py-3 text-slate-400 text-xs">
                         {emp.dateOfJoining ? format(new Date(emp.dateOfJoining), 'MMM d, yyyy') : '—'}
@@ -328,7 +356,7 @@ const EmployeeListPage: React.FC = () => {
                         </Badge>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-1 transition-colors">
                           <button
                             onClick={() => navigate(`/employees/${emp.id}`)}
                             className="p-1.5 rounded-lg hover:bg-primary-50 text-slate-400 hover:text-primary-600 transition-colors"
@@ -345,13 +373,13 @@ const EmployeeListPage: React.FC = () => {
                               >
                                 <Edit2 size={14} />
                               </button>
-                              <button
+                              {canRemove && <button
                                 onClick={() => setDeleteTarget(emp)}
                                 className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors"
                                 title="Delete"
                               >
                                 <Trash2 size={14} />
-                              </button>
+                              </button>}
                             </>
                           )}
                         </div>

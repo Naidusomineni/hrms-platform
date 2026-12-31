@@ -1,10 +1,9 @@
-import React, { useState, useEffect, type ElementType } from 'react'
+import React, { useState, type ElementType } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAppDispatch, useAppSelector } from '../../store/hooks'
 import { logoutUser } from '../../store/slices/authSlice'
 import { toggleSidebar } from '../../store/slices/uiSlice'
 import { attendanceAPI } from '../../api/attendanceAPI'
-import { tenantModuleAPI } from '../../api/tenantModuleAPI'
 import { Modal, Button } from '../common'
 import {
   LayoutDashboard, Users, Building2, Clock, CalendarDays,
@@ -84,31 +83,25 @@ const NAV_GROUPS: NavGroup[] = [
   }
 ]
 
-const Sidebar: React.FC = () => {
+interface SidebarProps {
+  mobile: boolean
+  onClose: () => void
+  enabledModules: string[] | null
+}
+
+const Sidebar = ({ mobile, onClose, enabledModules }: SidebarProps) => {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
-  const { sidebarOpen } = useAppSelector(s => s.ui)
+  const sidebarOpen = useAppSelector(s => s.ui.sidebarOpen) || mobile
   const { user } = useAppSelector(s => s.auth)
   const { tenant } = useAppSelector(s => s.tenant)
 
-  const [enabledModules, setEnabledModules] = useState<string[] | null>(null)
   const [logoutModalOpen, setLogoutModalOpen] = useState<boolean>(false)
   const [activeShiftInfo, setActiveShiftInfo] = useState<any>(null)
   const [loggingOut, setLoggingOut] = useState<boolean>(false)
   const [avatarError, setAvatarError] = useState<boolean>(false)
 
-  // Fetch tenant subscription manifests and listen for real-time toggles
-  useEffect(() => {
-    const loadModules = () => {
-      tenantModuleAPI.getEnabledModuleKeys()
-        .then(res => setEnabledModules(res.data.data || []))
-        .catch(() => setEnabledModules(null))
-    }
-    loadModules()
 
-    window.addEventListener('tenant-modules-updated', loadModules)
-    return () => window.removeEventListener('tenant-modules-updated', loadModules)
-  }, [])
 
   // Smart Logout Flow
   const handleLogoutClick = async () => {
@@ -208,15 +201,13 @@ const Sidebar: React.FC = () => {
       })
   })).filter(group => group.items.length > 0)
 
-  // Clean company display name (avoid awkward truncation)
-  const companyShortName = tenant?.name
-    ? (tenant.name.length > 20 ? tenant.name.split(' ').slice(0, 2).join(' ') : tenant.name)
-    : 'Eoxys Systems'
+  const companyShortName = tenant?.name || 'HRMS'
 
   return (
     <aside className={clsx(
-      'fixed left-0 top-0 h-full bg-slate-900 text-white flex flex-col z-40 transition-all duration-300 border-r border-slate-800/80 shadow-2xl',
-      sidebarOpen ? 'w-64' : 'w-16'
+      mobile ? 'relative w-full' : 'fixed left-0 top-0',
+      'h-full bg-slate-900 text-white flex flex-col z-40 transition-all duration-300 border-r border-slate-800/80 shadow-2xl',
+      !mobile && (sidebarOpen ? 'w-64' : 'w-16')
     )}>
       {/* 1. Tenant Brand Header (White-Labeled) */}
       <div className={clsx(
@@ -243,13 +234,13 @@ const Sidebar: React.FC = () => {
               </span>
               <span className="text-[10px] text-slate-400 block font-medium truncate flex items-center gap-1.5 mt-0.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                {tenant?.subscriptionTier || 'ENTERPRISE'}
+                {tenant?.subscriptionTier || 'Workspace'}
               </span>
             </div>
           </div>
         ) : (
           <button
-            onClick={() => dispatch(toggleSidebar())}
+            onClick={() => mobile ? onClose() : dispatch(toggleSidebar())}
             title={`${tenant?.name || 'HRMS'} (Click to expand)`}
             className="w-10 h-10 rounded-xl gradient-primary flex items-center justify-center shadow-md text-white font-bold text-sm cursor-pointer hover:scale-105 transition-all shrink-0"
           >
@@ -259,9 +250,9 @@ const Sidebar: React.FC = () => {
 
         {sidebarOpen && (
           <button
-            onClick={() => dispatch(toggleSidebar())}
+            onClick={() => mobile ? onClose() : dispatch(toggleSidebar())}
             className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors shrink-0 ml-1"
-            title="Collapse Sidebar"
+            title={mobile ? "Close navigation" : "Collapse sidebar"}
           >
             <ChevronLeft size={18} />
           </button>
@@ -289,9 +280,10 @@ const Sidebar: React.FC = () => {
                 <NavLink
                   key={item.path}
                   to={item.path}
+                  onClick={mobile ? onClose : undefined}
                   title={!sidebarOpen ? item.label : undefined}
                   className={({ isActive }) => clsx(
-                    'sidebar-link group relative',
+                    'sidebar-link group relative', mobile && 'min-h-11',
                     sidebarOpen
                       ? 'gap-3 px-3 py-2 rounded-xl text-[13.5px]'
                       : 'justify-center w-10 h-10 mx-auto rounded-xl p-0',

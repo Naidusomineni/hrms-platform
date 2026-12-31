@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { useAppSelector } from '../../../store/hooks'
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, AreaChart, Area } from 'recharts'
 import { Users, User, Building2, UserCheck, Clock, CalendarDays, TrendingUp, Gift, ChevronRight } from 'lucide-react'
@@ -22,6 +22,29 @@ const statusBadge: Record<string, string> = {
 const DashboardPage: React.FC = () => {
   const { user } = useAppSelector(s => s.auth)
   const navigate = useNavigate()
+  const { enabledModules } = useOutletContext<{ enabledModules: string[] | null }>()
+  const role = user?.role || 'ROLE_EMPLOYEE'
+  const teams: Record<string, string> = {
+    ROLE_ADMIN: 'Organization overview', ROLE_HR: 'HR operations', ROLE_MANAGER: 'Team workspace',
+    ROLE_IT_ADMIN: 'IT operations', ROLE_SUPER_ADMIN: 'Administration', ROLE_EMPLOYEE: 'My workday'
+  }
+  const actions: Record<string, string[][]> = {
+    ROLE_MANAGER: [['APPROVALS', '/approvals', 'Review approvals'], ['EMPLOYEES', '/employees', 'Employee directory'], ['REPORTS', '/reports', 'Team reports']],
+    ROLE_IT_ADMIN: [['HELPDESK', '/helpdesk', 'Service desk'], ['ASSETS', '/assets', 'Manage assets'], ['EMPLOYEES', '/employees', 'Employee directory']],
+    ROLE_EMPLOYEE: [['ATTENDANCE', '/attendance', 'My attendance'], ['LEAVES', '/leaves', 'Request leave'], ['PAYROLL', '/payroll', 'My payslips']],
+  }
+  const roleActions = actions[role] || [
+    ['EMPLOYEES', '/employees/new', 'Add employee'], ['APPROVALS', '/approvals', 'Review approvals'],
+    ...(role === 'ROLE_HR' ? [['LEAVES', '/leaves', 'Manage leave']] : [['SETTINGS', '/admin', 'Administration']])
+  ]
+  const personalActions = ['ROLE_MANAGER', 'ROLE_IT_ADMIN', 'ROLE_SUPER_ADMIN'].includes(role)
+    ? actions.ROLE_EMPLOYEE.slice(0, 2) : []
+  const shortcuts = [...roleActions, ...personalActions].filter(([key]) => !enabledModules || enabledModules.includes(key))
+  const quickLinks = <nav aria-label="Common tasks" className="flex flex-wrap gap-2">
+    {shortcuts.map(([, url, label]) => <Link key={url} to={url} className="inline-flex items-center gap-1 min-h-11 rounded-xl bg-primary-50 px-3 text-sm font-semibold text-primary-800 hover:bg-primary-100 dark:bg-slate-800 dark:text-white">
+      {label}<ChevronRight size={15} />
+    </Link>)}
+  </nav>
   const isAdminHR = ['ROLE_ADMIN','ROLE_HR'].includes(user?.role || '')
   const [attempt, setAttempt] = useState(0)
   const [stats, setStats] = useState<DashboardStats | null>(null)
@@ -54,25 +77,26 @@ const DashboardPage: React.FC = () => {
     </div>
   }
 
-  if (!isAdminHR) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div className="card">
-          <CardHeader>
-            <h3 className="font-bold text-slate-900">Employee Home</h3>
-            <p className="text-sm text-slate-500">Quick access to your profile, attendance, and leave requests.</p>
-          </CardHeader>
-          <CardBody>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <StatCard title="My Profile" value={user?.fullName || 'Profile'} icon={User} badgeColor="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border-blue-200" onClick={() => navigate('/profile')} />
-              <StatCard title="Attendance" value="View records" icon={Clock} badgeColor="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200" onClick={() => navigate('/attendance')} />
-              <StatCard title="Leave" value="Apply / track" icon={CalendarDays} badgeColor="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200" onClick={() => navigate('/leaves')} />
-            </div>
-          </CardBody>
-        </div>
+  if (!isAdminHR) return (
+    <div className="space-y-4">
+      <section className="rounded-2xl bg-slate-900 p-5 sm:p-8 text-white">
+        <p className="text-xs font-semibold tracking-widest uppercase text-teal-300">{teams[role] || 'My workday'}</p>
+        <h2 className="mt-3 text-2xl font-bold">{greeting()}, {user?.fullName}</h2>
+        <p className="mt-1 mb-6 text-sm text-slate-300">{format(new Date(), 'EEEE, MMMM d, yyyy')}</p>
+        {quickLinks}
+      </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {([[User, 'My profile', '/profile', 'Review personal and employment details'],
+          [Clock, 'Notifications', '/notifications', 'Read account updates and messages']] as const).map(([Icon, label, url, hint]) => (
+          <Link key={String(url)} to={String(url)} className="card flex gap-3 items-center p-5 hover:border-primary-400">
+            <Icon size={20} className="shrink-0 text-primary-600"/>
+            <div className="flex-1"><strong>{String(label)}</strong><p className="text-sm text-slate-500">{String(hint)}</p></div>
+            <ChevronRight size={16}/>
+          </Link>
+        ))}
       </div>
-    )
-  }
+    </div>
+  )
 
   const deptData = stats?.employeesByDepartment
     ? Object.entries(stats.employeesByDepartment).map(([name, count]) => ({ name, count: Number(count) }))
@@ -93,13 +117,13 @@ const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Corporate Executive Welcome Header */}
+      {quickLinks}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-xs relative overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 text-[11px] font-bold border border-emerald-200/80 dark:border-emerald-800/60 uppercase tracking-wider">
-                Executive Command Center
+                {teams[role]}
               </span>
               <span className="text-xs text-slate-300 dark:text-slate-600">•</span>
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{format(new Date(), 'EEEE, MMMM do, yyyy')}</span>
@@ -108,7 +132,7 @@ const DashboardPage: React.FC = () => {
               {greeting()}, {user?.fullName || 'Administrator'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Enterprise operations telemetry and organizational KPIs across departments.
+              Review today’s attendance, pending requests and recent hires.
             </p>
           </div>
           <div className="flex items-center gap-3">

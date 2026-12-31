@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { useAppSelector } from '../../../store/hooks'
 import { payrollAPI } from '../../../api/payrollAPI'
 import { employeeAPI } from '../../../api/employeeAPI'
-import { Button, Badge, Card, CardHeader, CardBody, Spinner, EmptyState, Modal } from '../../../components/common'
+import { Button, Badge, Card, CardHeader, CardBody, Spinner, EmptyState , LoadError, Modal } from '../../../components/common'
 import {
   DollarSign, Play, FileText, TrendingUp, Download, Building, Users,
   CheckCircle, ArrowDownToLine, RefreshCw, Edit3, Check, Search,
@@ -54,6 +54,8 @@ const PayrollPage: React.FC = () => {
 
   // HR Register Data & Pagination
   const [registerSlips, setRegisterSlips] = useState([])
+  const [registerError, setRegisterError] = useState(false)
+  const [individualError, setIndividualError] = useState(false)
   const [registerLoading, setRegisterLoading] = useState(false)
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
@@ -156,6 +158,7 @@ const PayrollPage: React.FC = () => {
   }
 
   const fetchRegister = async (resetPage = false) => {
+    setRegisterError(false)
     setRegisterLoading(true)
     const targetPage = resetPage ? 0 : page
     if (resetPage) setPage(0)
@@ -183,7 +186,7 @@ const PayrollPage: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to load register', err)
-      toast.error('Could not fetch corporate payroll register')
+      setRegisterError(true)
     } finally {
       setRegisterLoading(false)
     }
@@ -202,12 +205,14 @@ const PayrollPage: React.FC = () => {
   }
 
   const fetchIndividualSlips = async (empId) => {
+    setIndividualError(false)
     setIndividualLoading(true)
     try {
       const r = await payrollAPI.getForEmp(empId, { page: 0, size: 24 })
       setIndividualSlips(r.data?.data?.content || [])
     } catch {
-      toast.error('Failed to load employee payslips')
+      setIndividualSlips([])
+      setIndividualError(true)
     } finally {
       setIndividualLoading(false)
     }
@@ -441,9 +446,9 @@ const PayrollPage: React.FC = () => {
               <DollarSign size={22} className="stroke-[2.5]" />
             </div>
             <div>
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">Payroll & Compensation</h2>
+              <h2 className="text-2xl font-black text-slate-900 tracking-tight">{isAdminHR ? 'Payroll & Compensation' : 'My payslips'}</h2>
               <p className="text-slate-500 text-xs mt-0.5">
-                Automated attendance-based calculations, HR draft review, ad-hoc adjustments, multi-tier approvals, and bank disbursement
+                {isAdminHR ? 'Review draft slips, approve pay and record disbursements.' : 'View and download your published payslips.'}
               </p>
             </div>
           </div>
@@ -485,10 +490,10 @@ const PayrollPage: React.FC = () => {
           <Card className="p-4 bg-white border border-slate-200 shadow-xs">
             <div className="flex items-center justify-between flex-wrap gap-4">
               {/* Period Picker */}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Pay Period:</span>
                 <select
-                  value={selectedMonth}
+                  aria-label="Pay month" value={selectedMonth}
                   onChange={e => setSelectedMonth(Number(e.target.value))}
                   className="input bg-white text-sm font-semibold py-1.5 px-3 min-w-[140px]"
                 >
@@ -497,7 +502,7 @@ const PayrollPage: React.FC = () => {
                   ))}
                 </select>
                 <select
-                  value={selectedYear}
+                  aria-label="Pay year" value={selectedYear}
                   onChange={e => setSelectedYear(Number(e.target.value))}
                   className="input bg-white text-sm font-semibold py-1.5 px-3 min-w-[95px]"
                 >
@@ -655,7 +660,7 @@ const PayrollPage: React.FC = () => {
             <CardHeader className="bg-slate-50/80 border-b border-slate-200 py-3 px-5">
               <div className="flex items-center justify-between flex-wrap gap-3">
                 {/* Status Tabs */}
-                <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-xs font-medium">
+                <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-xs font-medium">
                   {[
                     { id: 'ALL', label: 'All Slips', count: summary.totalCount },
                     { id: 'DRAFT', label: 'Drafts', count: summary.draftCount },
@@ -685,15 +690,15 @@ const PayrollPage: React.FC = () => {
                 </div>
 
                 {/* Search Bar */}
-                <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-                  <div className="relative">
+                <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-64">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       placeholder="Search employee, ID, role..."
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
-                      className="input pl-8 pr-3 py-1.5 text-xs bg-white w-64 border-slate-200"
+                      className="input pl-8 pr-3 py-1.5 text-xs bg-white w-full border-slate-200"
                     />
                   </div>
                   <Button type="submit" variant="secondary" size="sm">Search</Button>
@@ -719,7 +724,7 @@ const PayrollPage: React.FC = () => {
                 <Spinner size="lg" />
                 <p className="text-xs text-slate-500 font-medium">Loading corporate payroll register...</p>
               </div>
-            ) : safeRegisterSlips.length === 0 ? (
+            ) : registerError ? <LoadError subject="payroll register" onRetry={() => fetchRegister()} /> : safeRegisterSlips.length === 0 ? (
               <div className="py-16">
                 <EmptyState
                   icon={DollarSign}
@@ -941,7 +946,7 @@ const PayrollPage: React.FC = () => {
                     Payslip History {selectedEmployeeObj ? `— ${selectedEmployeeObj.fullName} (${selectedEmployeeObj.employeeNumber})` : ''}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Official company payslips with digital security stamp, Indian rupee words, and complete statutory breakdown
+                    Amounts and payment details are taken from the payroll record.
                   </p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => fetchIndividualSlips(selectedEmpId)}>
@@ -951,15 +956,15 @@ const PayrollPage: React.FC = () => {
 
               {individualLoading ? (
                 <div className="py-12"><Spinner size="lg" /></div>
-              ) : safeIndividualSlips.length === 0 ? (
+              ) : individualError ? <LoadError subject="payslips" onRetry={() => fetchIndividualSlips(selectedEmpId || user?.employeeId)} /> : safeIndividualSlips.length === 0 ? (
                 <div className="py-12">
                   <EmptyState
                     icon={DollarSign}
-                    title="No finalized payslips available"
+                    title="No payslips available"
                     description={
                       isAdminHR
-                        ? "Run and approve payroll for this employee in the Corporate Register to publish official payslips."
-                        : "Your payroll for the current cycle is currently being calculated and reviewed by HR."
+                        ? "There are no payroll records for this employee."
+                        : "Payslips appear here after approval. Contact HR if a previous month is missing."
                     }
                   />
                 </div>

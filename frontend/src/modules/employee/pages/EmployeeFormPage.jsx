@@ -11,20 +11,21 @@ import toast from 'react-hot-toast'
 import { useState } from 'react'
 
 const schema = (isEdit) => yup.object({
-  firstName: yup.string().min(2, 'First name must be at least 2 characters').max(50).required('First name is required'),
-  lastName:  yup.string().min(2, 'Last name must be at least 2 characters').max(50).required('Last name is required'),
-  email:     yup.string().email('Please enter a valid email address').required('Email is required'),
+  firstName: yup.string().trim().required('First name is required').min(2, 'First name must be at least 2 characters').max(50),
+  lastName:  yup.string().trim().required('Last name is required').min(2, 'Last name must be at least 2 characters').max(50),
+  email:     yup.string().trim().email('Please enter a valid email address').required('Email is required'),
   phoneNumber: yup.string().nullable(true).transform(v => (v === '' ? null : v)).test('phone-format', 'Phone number must be 10-15 digits', val => !val || /^[0-9]{10,15}$/.test(val)),
   emergencyContactPhone: yup.string().nullable(true).transform(v => (v === '' ? null : v)).test('phone-format', 'Emergency contact phone must be 10-15 digits', val => !val || /^[0-9]{10,15}$/.test(val)),
   panNumber: yup.string().nullable(true).transform(v => (v === '' ? null : v.toUpperCase())).test('pan-format', 'PAN must be 10 characters alphanumeric (e.g. ABCDE1234F)', val => !val || /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(val)),
   pincode: yup.string().nullable(true).transform(v => (v === '' ? null : v)).test('pincode-format', 'Pincode must be 5-6 digits', val => !val || /^[0-9]{5,6}$/.test(val)),
-  designation: yup.string().required('Designation is required'),
+  designation: yup.string().trim().required('Designation is required'),
   dateOfJoining: yup.string().required('Date of joining is required'),
   employmentStatus: yup.string().required('Status is required'),
   salary: yup.number().transform((val, orig) => orig === '' ? null : val).typeError('Salary must be a number').min(0, 'Salary must be zero or more').nullable(true),
-  password: isEdit 
-    ? yup.string().nullable(true).transform(v => (v === '' ? null : v)).test('min-len', 'Password must be at least 8 characters', val => !val || val.length >= 8) 
-    : yup.string().min(8, 'Password must be at least 8 characters').required('Password is required'),
+  password: yup.string().nullable().transform(v => v === '' ? null : v)
+    .test('required-password', 'Enter a temporary password', v => isEdit || !!v)
+    .test('strength', 'Use 8 to 64 characters with uppercase, lowercase, a number and a symbol (@#$%^&+=!._-)',
+      v => !v || /^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[@#$%^&+=!._-]).{8,64}$/.test(v)),
 })
 
 const Section = ({ icon: Icon, title, children }) => (
@@ -43,19 +44,35 @@ const EmployeeFormPage = () => {
   const { id } = useParams()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [departmentsFailed, setDepartmentsFailed] = useState(false)
+  const [attempt, retry] = useState(0)
   const [departments, setDepartments] = useState([])
   const [loading, setLoading] = useState(false)
   const [fetchingEmp, setFetchingEmp] = useState(isEdit)
 
   const validationSchema = useMemo(() => schema(isEdit), [isEdit])
 
-  const { register, handleSubmit, setValue, reset, setError, formState: { errors, isSubmitting } } = useForm({
+  const { register, handleSubmit, setValue, reset, setError, setFocus, formState: { errors, isSubmitting } } = useForm({
     resolver: yupResolver(validationSchema),
     defaultValues: { firstName: '', lastName: '', email: '', phoneNumber: '', employmentStatus: 'PROBATION', shiftType: 'MORNING', country: 'India' }
   })
 
+  const loadDepartments = async () => {
+    try {
+      const response = await departmentAPI.getAll()
+      const list = response.data.data?.content ?? response.data.data
+      if (!Array.isArray(list)) throw new Error('Invalid department list')
+      setDepartments(list)
+      setDepartmentsFailed(false)
+    } catch {
+      setDepartmentsFailed(true)
+    }
+  }
+
   useEffect(() => {
-    departmentAPI.getAll().then(r => setDepartments(r.data.data || [])).catch(() => {})
+    setLoadFailed(false)
+    loadDepartments()
 
     if (isEdit) {
       setFetchingEmp(true)
@@ -64,16 +81,16 @@ const EmployeeFormPage = () => {
         const fields = ['firstName','lastName','email','phoneNumber','dateOfBirth','gender','address','city','state',
           'pincode','country','designation','jobTitle','employmentStatus','shiftType','salary','bankAccountNumber',
           'bankName','ifscCode','panNumber','emergencyContactName','emergencyContactPhone','emergencyContactRelation']
-        fields.forEach(f => { if (emp[f]) setValue(f, emp[f]) })
+        fields.forEach(f => { if (emp[f] != null) setValue(f, emp[f]) })
         if (emp.dateOfJoining) setValue('dateOfJoining', emp.dateOfJoining)
         if (emp.departmentId) setValue('departmentId', String(emp.departmentId))
         if (emp.managerId) setValue('managerId', String(emp.managerId))
-      }).catch(() => toast.error('Failed to load employee'))
+      }).catch(() => setLoadFailed(true))
         .finally(() => setFetchingEmp(false))
     } else {
       reset({ firstName: '', lastName: '', email: '', phoneNumber: '', employmentStatus: 'PROBATION', shiftType: 'MORNING', country: 'India' })
     }
-  }, [id, isEdit])
+  }, [id, isEdit, attempt])
 
   const onSubmit = async (data) => {
     try {
@@ -101,12 +118,13 @@ const EmployeeFormPage = () => {
     }
   }
 
+  if (loadFailed) return <div role="alert" className="card p-6">Employee details could not be loaded. <button className="underline" onClick={() => retry(v => v + 1)}>Try again</button></div>
   if (fetchingEmp) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
       <div className="flex items-center gap-4">
-        <button onClick={() => navigate(-1)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors">
+        <button aria-label="Back to directory" onClick={() => navigate('/employees')} className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors">
           <ArrowLeft size={20} />
         </button>
         <div>
@@ -116,6 +134,21 @@ const EmployeeFormPage = () => {
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate autoComplete="off" className="space-y-6">
+        {!isEdit && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+            <strong>Set up employee access</strong>
+            <p className="mt-1">Enter the required personal and employment details. The work email is the sign-in address. Share the temporary password securely. The employee will change it at first sign-in.</p>
+          </div>
+        )}
+        {departmentsFailed && <p role="alert" className="text-amber-800">Departments could not be loaded. <button type="button" className="underline" onClick={loadDepartments}>Retry</button></p>}
+        {Object.keys(errors).length > 0 && (
+          <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+            <strong>Check {Object.keys(errors).length} {Object.keys(errors).length === 1 ? 'field' : 'fields'} before saving</strong>
+            <ul>{Object.entries(errors).map(([key, error]) => <li key={key}>
+              <button type="button" className="text-left underline py-1" onClick={() => setFocus(key)}>{error.message}</button>
+            </li>)}</ul>
+          </div>
+        )}
         <Section icon={User} title="Personal Information">
           <Input {...register('firstName')} label="First Name" placeholder="John" autoComplete="off" error={errors.firstName?.message} required />
           <Input {...register('lastName')} label="Last Name" placeholder="Doe" autoComplete="off" error={errors.lastName?.message} required />
@@ -158,15 +191,15 @@ const EmployeeFormPage = () => {
             {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
           <Input {...register('salary', { setValueAs: v => v === '' ? undefined : Number(v) })} label="Monthly Salary (₹)" type="number" placeholder="75000" error={errors.salary?.message} />
-          <Input 
-            {...register('password')} 
-            label={isEdit ? "Reset Login Password (Optional)" : "Login Password"} 
-            type="password" 
+          <Input
+            {...register('password')}
+            label={isEdit ? "Reset Login Password (Optional)" : "Login Password"}
+            type="password"
             autoComplete="new-password"
-            placeholder={isEdit ? "Leave blank to keep existing password" : "Min 8 characters"} 
-            helperText={isEdit ? "Enter a new password only if you need to reset the employee's login credentials" : "Employee will use this email and password to log in"} 
+            placeholder={isEdit ? "Leave blank to keep existing password" : "Temporary password"}
+            helperText={isEdit ? "Enter a new password only if you need to reset the employee's login credentials" : "8–64 characters with upper and lowercase letters, a number and a symbol (@#$%^&+=!._-)"}
             error={errors.password?.message}
-            required={!isEdit} 
+            required={!isEdit}
           />
         </Section>
 

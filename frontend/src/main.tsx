@@ -18,7 +18,7 @@ ReactDOM.createRoot(rootElement).render(
       <BrowserRouter>
         <App />
         <Toaster
-          position="top-right"
+          position="bottom-right"
           toastOptions={{
             duration: 3500,
             style: {
@@ -30,7 +30,7 @@ ReactDOM.createRoot(rootElement).render(
               fontSize: '13.5px',
               fontWeight: '500',
               padding: '12px 18px',
-              maxWidth: '420px',
+              maxWidth: 'min(420px, calc(100vw - 32px))',
             },
             success: {
               iconTheme: { primary: '#059669', secondary: '#ecfdf5' },
